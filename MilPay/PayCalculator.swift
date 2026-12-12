@@ -96,6 +96,13 @@ final class AppStore {
     var profile: Profile
 
     init() {
+        if UserDefaults.standard.bool(forKey: "demoProfile") {
+            var p = Profile()
+            p.grade = .o4; p.yearsOfService = 15; p.zip = "22079"; p.hasDependents = true
+            p.tspTraditionalPct = 5; p.tspRothPct = 5; p.tspBalance = 85_000; p.stateTaxPct = 5.75
+            profile = p
+            return
+        }
         if let data = UserDefaults.standard.data(forKey: Self.key),
            let saved = try? JSONDecoder().decode(Profile.self, from: data) {
             profile = saved

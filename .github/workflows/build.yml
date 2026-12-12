@@ -78,3 +78,43 @@ jobs:
           files: |
             MilPay.ipa
             source.json
+
+  screenshots:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Build for simulator
+        run: |
+          xcodebuild -quiet -project MilPay.xcodeproj -target MilPay -configuration Debug \
+            -sdk iphonesimulator -arch arm64 SYMROOT="$PWD/build" CODE_SIGNING_ALLOWED=NO build
+      - name: Capture screens
+        run: |
+          set -x
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin)['devices']
+          c=[x for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone') and 'Pro' in x['name'] and 'Max' not in x['name']]
+          print(c[-1]['udid'])")
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" build/Debug-iphonesimulator/MilPay.app
+          mkdir -p shots
+          for t in 0 1 2 3 4; do
+            for scheme in light dark; do
+              xcrun simctl ui "$UDID" appearance $scheme
+              xcrun simctl launch --terminate-running-process "$UDID" com.derek.milpay -uiTestTab $t -demoProfile YES
+              sleep 6
+              xcrun simctl io "$UDID" screenshot "shots/tab$t-$scheme.png"
+            done
+          done
+      - name: Publish screenshots branch
+        run: |
+          cd shots
+          git init -q -b screenshots
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add . && git commit -qm "Screenshots for ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" screenshots
