@@ -78,6 +78,10 @@ struct CompareView: View {
             Divider()
             row("BAS", a.bas, b.bas)
             Divider()
+            if a.bah > 0 || b.bah > 0 {
+                row("BAH", a.bah, b.bah)
+                Divider()
+            }
             row("Gross pay", a.gross, b.gross)
             Divider()
             row("Est. taxes", a.taxes, b.taxes)
@@ -86,7 +90,7 @@ struct CompareView: View {
             if !holdYOS {
                 Text("YOS: \(a.yos) → \(b.yos)").font(.caption).foregroundStyle(.secondary)
             }
-            Text("BAH and special pays are held at your Profile amounts.")
+            Text(store.profile.bahAuto ? "BAH uses each year's rate for your ZIP (2027 uses 2026). Special pays held constant." : "BAH and special pays are held at your Profile amounts.")
                 .font(.caption2).foregroundStyle(.secondary)
         }
     }

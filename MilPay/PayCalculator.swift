@@ -81,7 +81,7 @@ enum PayCalculator {
 
         return PayBreakdown(
             year: year.year, yos: yos,
-            basic: basic, bas: bas, bah: p.bahMonthly,
+            basic: basic, bas: bas, bah: p.bah(year: year.year),
             specialTaxable: specialTaxable, specialTaxFree: specialTaxFree,
             federal: fedAnnual / 12, socialSecurity: ss, medicare: medicare, state: state,
             tspTraditional: trad, tspRoth: roth, sgli: p.sgliMonthly, other: other,

@@ -32,39 +32,6 @@ enum Grade: String, CaseIterable, Codable, Identifiable, Hashable {
 
     /// O-3 and below (incl. warrant, enlisted, O-E) vs O-4 and above — used for tiered raises.
     var isSeniorOfficer: Bool { [.o4, .o5, .o6, .o7, .o8, .o9, .o10].contains(self) }
-
-    /// Air Force / Space Force-style rank title.
-    var title: String {
-        switch self {
-        case .e1: return "Airman Basic"
-        case .e2: return "Airman"
-        case .e3: return "Airman First Class"
-        case .e4: return "Senior Airman"
-        case .e5: return "Staff Sergeant"
-        case .e6: return "Technical Sergeant"
-        case .e7: return "Master Sergeant"
-        case .e8: return "Senior Master Sergeant"
-        case .e9: return "Chief Master Sergeant"
-        case .w1: return "Warrant Officer 1"
-        case .w2: return "Chief Warrant Officer 2"
-        case .w3: return "Chief Warrant Officer 3"
-        case .w4: return "Chief Warrant Officer 4"
-        case .w5: return "Chief Warrant Officer 5"
-        case .o1: return "Second Lieutenant"
-        case .o2: return "First Lieutenant"
-        case .o3: return "Captain"
-        case .o4: return "Major"
-        case .o5: return "Lieutenant Colonel"
-        case .o6: return "Colonel"
-        case .o7: return "Brigadier General"
-        case .o8: return "Major General"
-        case .o9: return "Lieutenant General"
-        case .o10: return "General"
-        case .o1e: return "2nd Lt (4+ yrs prior enlisted)"
-        case .o2e: return "1st Lt (4+ yrs prior enlisted)"
-        case .o3e: return "Captain (4+ yrs prior enlisted)"
-        }
-    }
 }
 
 // MARK: - Line items & profile
@@ -82,17 +49,40 @@ enum FilingStatus: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum RetirementSystem: String, Codable, CaseIterable, Identifiable {
+    case brs = "Blended (BRS)"
+    case high3 = "Legacy High-3"
+    var id: String { rawValue }
+}
+
+enum Appearance: String, Codable, CaseIterable, Identifiable {
+    case system = "System", dark = "Dark", light = "Light"
+    var id: String { rawValue }
+}
+
+struct Promotion: Codable, Identifiable, Equatable, Hashable {
+    var id = UUID()
+    var grade: Grade
+    var atYOS: Int
+}
+
 struct Profile: Codable, Equatable {
+    var branch: Branch = .airForce
     var grade: Grade = .o4
     var yearsOfService: Int = 12
     var usePEBD: Bool = false
     var pebd: Date = Calendar.current.date(byAdding: .year, value: -12, to: .now) ?? .now
     var e1UnderFourMonths: Bool = false
 
-    var bahMonthly: Double = 0
+    // Housing
+    var bahAuto: Bool = true
+    var zip: String = ""
+    var hasDependents: Bool = true
+    var bahMonthly: Double = 0          // used when bahAuto == false
     var receivesBAS: Bool = true
     var specialPays: [LineItem] = []
 
+    // Deductions / taxes
     var tspTraditionalPct: Double = 5
     var tspRothPct: Double = 0
     var sgliMonthly: Double = 26
@@ -100,12 +90,50 @@ struct Profile: Codable, Equatable {
     var stateTaxPct: Double = 0
     var otherDeductions: [LineItem] = []
 
+    // Projection
     var projectedJuniorRaisePct: Double = 6.0   // E-1…O-3, all warrant & O-E
     var projectedSeniorRaisePct: Double = 5.0   // O-4 and above
 
+    // Planner
+    var retirementSystem: RetirementSystem = .brs
+    var promotions: [Promotion] = []
+    var careerLengthYOS: Int = 20
+    var annualRaisePct: Double = 3.5
+    var entryAge: Int = 22
+    var lifeExpectancy: Int = 85
+    var colaPct: Double = 2.5
+    var tspBalance: Double = 0
+    var tspReturnPct: Double = 6.0
+
+    // UI state
     var compareFromYear: Int = 2025
     var compareToYear: Int = 2026
     var payYear: Int = 2026
+    var appearance: Appearance = .system
+
+    init() {}
+
+    /// Tolerant decoding so new fields never wipe a saved profile.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = Profile()
+        func v<T: Decodable>(_ k: CodingKeys, _ def: T) -> T { (try? c.decodeIfPresent(T.self, forKey: k)) ?? def }
+        branch = v(.branch, d.branch); grade = v(.grade, d.grade); yearsOfService = v(.yearsOfService, d.yearsOfService)
+        usePEBD = v(.usePEBD, d.usePEBD); pebd = v(.pebd, d.pebd); e1UnderFourMonths = v(.e1UnderFourMonths, d.e1UnderFourMonths)
+        bahAuto = v(.bahAuto, d.bahAuto); zip = v(.zip, d.zip); hasDependents = v(.hasDependents, d.hasDependents)
+        bahMonthly = v(.bahMonthly, d.bahMonthly); receivesBAS = v(.receivesBAS, d.receivesBAS); specialPays = v(.specialPays, d.specialPays)
+        tspTraditionalPct = v(.tspTraditionalPct, d.tspTraditionalPct); tspRothPct = v(.tspRothPct, d.tspRothPct)
+        sgliMonthly = v(.sgliMonthly, d.sgliMonthly); filingStatus = v(.filingStatus, d.filingStatus)
+        stateTaxPct = v(.stateTaxPct, d.stateTaxPct); otherDeductions = v(.otherDeductions, d.otherDeductions)
+        projectedJuniorRaisePct = v(.projectedJuniorRaisePct, d.projectedJuniorRaisePct)
+        projectedSeniorRaisePct = v(.projectedSeniorRaisePct, d.projectedSeniorRaisePct)
+        retirementSystem = v(.retirementSystem, d.retirementSystem); promotions = v(.promotions, d.promotions)
+        careerLengthYOS = v(.careerLengthYOS, d.careerLengthYOS); annualRaisePct = v(.annualRaisePct, d.annualRaisePct)
+        entryAge = v(.entryAge, d.entryAge); lifeExpectancy = v(.lifeExpectancy, d.lifeExpectancy); colaPct = v(.colaPct, d.colaPct)
+        tspBalance = v(.tspBalance, d.tspBalance); tspReturnPct = v(.tspReturnPct, d.tspReturnPct)
+        compareFromYear = v(.compareFromYear, d.compareFromYear); compareToYear = v(.compareToYear, d.compareToYear)
+        payYear = v(.payYear, d.payYear); appearance = v(.appearance, d.appearance)
+    }
 
     /// Cumulative years of service for pay on a given date.
     func yos(on date: Date = .now) -> Int {
@@ -121,6 +149,15 @@ struct Profile: Codable, Equatable {
         guard let next = PayData.yosThresholds.first(where: { $0 > current }),
               let when = Calendar.current.date(byAdding: .year, value: next, to: pebd) else { return nil }
         return (next, when)
+    }
+
+    var mhaIndex: Int? { BAHDatabase.shared?.mhaIndex(forZIP: zip) }
+
+    /// BAH for a pay year (auto from ZIP, or the manual amount).
+    func bah(year: Int, grade g: Grade? = nil) -> Double {
+        guard bahAuto else { return bahMonthly }
+        guard let db = BAHDatabase.shared, let m = mhaIndex else { return 0 }
+        return db.rate(year: year, mha: m, grade: g ?? grade, dependents: hasDependents) ?? 0
     }
 }
 

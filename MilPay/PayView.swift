@@ -37,7 +37,40 @@ struct PayView: View {
                 .padding()
             }
             .navigationTitle("My Pay")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    if let b {
+                        ShareLink(item: shareImage(b, year: year),
+                                  subject: Text("My \(year.label) military pay"),
+                                  message: Text(shareText(b, year: year)),
+                                  preview: SharePreview("Pay breakdown", image: shareImage(b, year: year)))
+                    }
+                }
+            }
         }
+    }
+
+    // MARK: Sharing
+
+    @MainActor
+    private func shareImage(_ b: PayBreakdown, year: PayYear) -> Image {
+        let r = ImageRenderer(content: ShareCard(b: b, year: year, profile: store.profile).frame(width: 390))
+        r.scale = 3
+        return r.uiImage.map { Image(uiImage: $0) } ?? Image(systemName: "dollarsign.circle")
+    }
+
+    private func shareText(_ b: PayBreakdown, year: PayYear) -> String {
+        var lines = ["\(store.profile.branch.rawValue) \(store.profile.grade.rawValue), \(b.yos) YOS — \(year.label)",
+                     "Basic pay: \(b.basic.usd)", "BAS: \(b.bas.usd)"]
+        if b.bah > 0 { lines.append("BAH: \(b.bah.usd)") }
+        lines += ["Gross: \(b.gross.usd)/mo (\((b.gross * 12).usd0)/yr)", "Est. take-home: \(b.net.usd)/mo"]
+        return lines.joined(separator: "\n")
+    }
+
+    private var bahDetail: String {
+        let p = store.profile
+        guard p.bahAuto, let db = BAHDatabase.shared, let m = p.mhaIndex else { return "Tax-free" }
+        return "Tax-free • \(db.name(m)) • \(p.hasDependents ? "w/" : "w/o") deps"
     }
 
     // MARK: Sections
@@ -45,7 +78,7 @@ struct PayView: View {
     private func hero(_ b: PayBreakdown, year: PayYear) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("\(store.profile.grade.rawValue) • \(b.yos) YOS")
+                Label("\(store.profile.grade.rawValue) • \(b.yos) YOS", systemImage: store.profile.branch.symbol)
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 10).padding(.vertical, 4)
                     .background(.white.opacity(0.18), in: Capsule())
@@ -151,7 +184,7 @@ struct PayView: View {
         Card(title: "Entitlements") {
             AmountRow(label: "Basic pay", amount: b.basic, detail: "Taxable")
             if b.bas > 0 { AmountRow(label: "BAS", amount: b.bas, detail: "Tax-free") }
-            if b.bah > 0 { AmountRow(label: "BAH", amount: b.bah, detail: "Tax-free") }
+            if b.bah > 0 { AmountRow(label: "BAH", amount: b.bah, detail: bahDetail) }
             ForEach(store.profile.specialPays) { item in
                 AmountRow(label: item.name, amount: item.amount, detail: item.taxable ? "Taxable" : "Tax-free")
             }
@@ -187,5 +220,47 @@ struct PayView: View {
             AmountRow(label: "Civilian salary equivalent", amount: b.civilianEquivalentAnnual,
                       detail: "Taxable salary that matches this package after taxes", bold: true)
         }
+    }
+}
+
+struct ShareCard: View {
+    let b: PayBreakdown
+    let year: PayYear
+    let profile: Profile
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label(profile.branch.rawValue, systemImage: profile.branch.symbol).font(.headline)
+                Spacer()
+                Text(year.label).font(.subheadline.weight(.semibold))
+            }
+            Text("\(profile.grade.rawValue) · \(profile.branch.title(profile.grade)) · \(b.yos) YOS")
+                .font(.subheadline).opacity(0.85)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Monthly gross").font(.caption).opacity(0.8)
+                Text(b.gross.usd).font(.system(size: 40, weight: .bold, design: .rounded)).monospacedDigit()
+                Text("\((b.gross * 12).usd0) per year · \(b.taxFree.usd0)/mo tax-free").font(.caption).opacity(0.85)
+            }
+            Divider().overlay(.white.opacity(0.4))
+            row("Basic pay", b.basic)
+            row("BAS", b.bas)
+            if b.bah > 0 { row("BAH", b.bah) }
+            if b.specialTaxable + b.specialTaxFree > 0 { row("Special pays", b.specialTaxable + b.specialTaxFree) }
+            row("Est. take-home", b.net, bold: true)
+            Text("MilPay · estimates only").font(.caption2).opacity(0.7)
+        }
+        .foregroundStyle(.white)
+        .padding(24)
+        .background(LinearGradient(colors: [.brand, .brandLight], startPoint: .topLeading, endPoint: .bottomTrailing))
+    }
+
+    private func row(_ label: String, _ v: Double, bold: Bool = false) -> some View {
+        HStack {
+            Text(label)
+            Spacer()
+            Text(v.usd).monospacedDigit()
+        }
+        .font(bold ? .headline : .subheadline)
     }
 }

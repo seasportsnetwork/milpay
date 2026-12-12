@@ -9,11 +9,16 @@ struct ProfileView: View {
         NavigationStack {
             Form {
                 Section("Service") {
+                    Picker("Branch", selection: $store.profile.branch) {
+                        ForEach(Branch.allCases) { b in
+                            Label(b.rawValue, systemImage: b.symbol).tag(b)
+                        }
+                    }
                     Picker("Pay grade", selection: $store.profile.grade) {
                         ForEach(GradeCategory.allCases) { cat in
                             Section(cat.rawValue) {
                                 ForEach(Grade.allCases.filter { $0.category == cat }) { g in
-                                    Text("\(g.rawValue) · \(g.title)").tag(g)
+                                    Text("\(g.rawValue) · \(store.profile.branch.title(g))").tag(g)
                                 }
                             }
                         }
@@ -33,15 +38,34 @@ struct ProfileView: View {
                 }
 
                 Section {
-                    currencyField("BAH (monthly)", value: $store.profile.bahMonthly)
-                    Toggle("Receives BAS", isOn: $store.profile.receivesBAS)
-                    Link(destination: URL(string: "https://www.travel.dod.mil/Allowances/Basic-Allowance-for-Housing/BAH-Rate-Lookup/")!) {
-                        Label("Look up BAH by ZIP (DTMO)", systemImage: "safari")
+                    Toggle("Look up BAH by ZIP", isOn: $store.profile.bahAuto)
+                    if store.profile.bahAuto {
+                        LabeledContent("Duty station ZIP") {
+                            TextField("e.g. 22060", text: $store.profile.zip)
+                                .keyboardType(.numberPad)
+                                .multilineTextAlignment(.trailing)
+                                .onChange(of: store.profile.zip) { _, new in
+                                    let digits = String(new.filter(\.isNumber).prefix(5))
+                                    if digits != new { store.profile.zip = digits }
+                                }
+                        }
+                        Toggle("With dependents", isOn: $store.profile.hasDependents)
+                        if let db = BAHDatabase.shared, let m = store.profile.mhaIndex {
+                            LabeledContent("Housing area", value: "\(db.name(m)) (\(db.code(m)))")
+                            LabeledContent("\(min(store.profile.payYear, db.latestYear).formatted(.number.grouping(.never))) BAH",
+                                           value: store.profile.bah(year: store.profile.payYear).usd0)
+                        } else if store.profile.zip.count == 5 {
+                            Text("ZIP not found in the DTMO table — try the ZIP of your duty station.")
+                                .font(.caption).foregroundStyle(.orange)
+                        }
+                    } else {
+                        currencyField("BAH (monthly)", value: $store.profile.bahMonthly)
                     }
+                    Toggle("Receives BAS", isOn: $store.profile.receivesBAS)
                 } header: {
                     Text("Allowances")
                 } footer: {
-                    Text("Enter BAH from your LES or the DTMO calculator — it depends on ZIP, grade and dependents.")
+                    Text("BAH tables for 2023–2026 (all 338 housing areas) are built in and work offline. Use the duty station ZIP, not your home ZIP.")
                 }
 
                 Section {
@@ -115,7 +139,10 @@ struct ProfileView: View {
                     Text("The FY27 NDAA lets the President set 2027 raises of up to 6% (enlisted, warrant, O-1–O-3) and 5% (O-4+). Update these once the final rate is announced.")
                 }
 
-                Section("About") {
+                Section("App") {
+                    Picker("Appearance", selection: $store.profile.appearance) {
+                        ForEach(Appearance.allCases) { Text($0.rawValue).tag($0) }
+                    }
                     NavigationLink("Data sources & notes") { AboutView() }
                 }
             }
@@ -202,7 +229,7 @@ struct AboutView: View {
             Section("Allowances") {
                 Text("BAS 2025: $465.77 enlisted / $320.78 officer.")
                 Text("BAS 2026: $476.95 enlisted / $328.48 officer.")
-                Text("BAH varies by ZIP, grade and dependency status; enter it from your LES or DTMO.")
+                Text("BAH 2023–2026: DTMO BAH ASCII tables for all housing areas, with the DTMO ZIP-to-MHA file. 2027 uses 2026 rates until DTMO publishes.")
             }
             Section("Taxes") {
                 Text("Federal tax is an annualized estimate using IRS brackets and the standard deduction for each year (2027 uses 2026 values). Actual withholding depends on your W-4 and can differ.")

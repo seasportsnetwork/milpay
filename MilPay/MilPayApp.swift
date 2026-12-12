@@ -9,6 +9,7 @@ struct MilPayApp: App {
             ContentView()
                 .environment(store)
                 .tint(Color.brandLight)
+                .preferredColorScheme(store.profile.appearance == .dark ? .dark : (store.profile.appearance == .light ? .light : nil))
         }
     }
 }
@@ -22,6 +23,8 @@ struct ContentView: View {
                 .tabItem { Label("My Pay", systemImage: "dollarsign.circle.fill") }
             CompareView()
                 .tabItem { Label("Compare", systemImage: "chart.bar.xaxis") }
+            PlannerView()
+                .tabItem { Label("Planner", systemImage: "chart.line.uptrend.xyaxis") }
             TablesView()
                 .tabItem { Label("Pay Tables", systemImage: "tablecells") }
             ProfileView()

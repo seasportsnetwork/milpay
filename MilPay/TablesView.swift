@@ -34,7 +34,7 @@ struct TablesView: View {
                 Section("Monthly basic pay") {
                     ForEach(Array(grades)) { g in
                         NavigationLink {
-                            GradeDetailView(grade: g, year: current, prior: prior)
+                            GradeDetailView(grade: g, year: current, prior: prior, branch: store.profile.branch)
                         } label: {
                             gradeRow(g, current: current, prior: prior)
                         }
@@ -61,7 +61,7 @@ struct TablesView: View {
                         Image(systemName: "person.fill").font(.caption).foregroundStyle(Color.brandLight)
                     }
                 }
-                Text(g.title).font(.caption).foregroundStyle(.secondary)
+                Text(store.profile.branch.title(g)).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
@@ -82,6 +82,7 @@ struct GradeDetailView: View {
     let grade: Grade
     let year: PayYear
     let prior: PayYear?
+    let branch: Branch
 
     var body: some View {
         List {
@@ -103,7 +104,7 @@ struct GradeDetailView: View {
                     }
                 }
             } header: {
-                Text(grade.title)
+                Text(branch.title(grade))
             } footer: {
                 Text(grade.isGeneralOfficer
                      ? "Limited to Executive Schedule Level II (\(year.capGeneralOfficer.usd)/mo)."
