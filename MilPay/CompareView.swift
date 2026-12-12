@@ -189,7 +189,7 @@ struct CompareView: View {
                 BarMark(x: .value("Grade", d.grade), y: .value("Raise", d.pct))
                     .foregroundStyle(d.grade == store.profile.grade.rawValue ? Color.orange : Color.brandLight)
             }
-            .chartYAxis { AxisMarks(format: .percent.precision(.fractionLength(0))) }
+            .chartYAxis { AxisMarks(format: FloatingPointFormatStyle<Double>.Percent().precision(.fractionLength(0))) }
             .chartXAxis { AxisMarks { _ in AxisValueLabel().font(.system(size: 7)) } }
             .frame(height: 180)
             Text("At \(yos) YOS (or the grade's first column). Caps on senior officer pay can flatten raises.")
