@@ -288,16 +288,17 @@ enum PayYears {
         for g in Grade.allCases {
             let pct = (g.isSeniorOfficer ? senior : junior) / 100
             t[g.rawValue] = (y2026.table[g.rawValue] ?? []).map { v in
-                v.map { (($0 * (1 + pct)) * 10).rounded() / 10 }
+                v.map { (($0 * (1 + pct)) * 100).rounded() / 100 }
             }
         }
-        let e1 = ((y2026.e1UnderFourMonths * (1 + junior / 100)) * 10).rounded() / 10
+        let e1 = ((y2026.e1UnderFourMonths * (1 + junior / 100)) * 100).rounded() / 100
         return PayYear(
             year: 2027, isProjected: true,
             effectiveNote: "Projection: \(junior.formatted())% for E/W/O-1–O-3, \(senior.formatted())% for O-4+. Caps, BAS and tax brackets held at 2026 values until published.",
             table: t, e1UnderFourMonths: e1,
             capGeneralOfficer: y2026.capGeneralOfficer, capOther: y2026.capOther,
-            basEnlisted: y2026.basEnlisted, basOfficer: y2026.basOfficer, tax: tax2026)
+            // Same convention as the Military.com calculator: 2026 pay × raise (to the cent), BAS in whole dollars.
+            basEnlisted: y2026.basEnlisted.rounded(.down), basOfficer: y2026.basOfficer.rounded(.down), tax: tax2026)
     }
 
     static func all(junior: Double, senior: Double) -> [PayYear] {
