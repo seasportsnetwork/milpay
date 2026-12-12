@@ -115,6 +115,11 @@ jobs:
             sleep 6
             xcrun simctl io "$UDID" screenshot "shots/calc-${pane// /}.png"
           done
+          for c in Promotion "PCS Move"; do
+            xcrun simctl launch --terminate-running-process "$UDID" com.derek.milpay -uiTestTab 1 -uiTestCompare "$c" -uiTestMoveZIP 92135 -demoProfile YES
+            sleep 6
+            xcrun simctl io "$UDID" screenshot "shots/compare-${c// /}.png"
+          done
           for m in Retirement TSP; do
             xcrun simctl launch --terminate-running-process "$UDID" com.derek.milpay -uiTestTab 2 -uiTestPlanner $m -demoProfile YES
             sleep 6

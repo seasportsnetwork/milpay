@@ -9,6 +9,8 @@ struct PlannerView: View {
 
     @Environment(AppStore.self) private var store
     @State private var mode: Mode = Mode(rawValue: UserDefaults.standard.string(forKey: "uiTestPlanner") ?? "") ?? .career
+    @State private var showPromotions = false
+    @State private var showYears = false
 
     var body: some View {
         let rows = Planner.career(store.profile)
@@ -17,167 +19,323 @@ struct PlannerView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    Picker("Mode", selection: $mode) {
-                        ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-
                     switch mode {
-                    case .career: CareerSection(rows: rows)
-                    case .retirement: RetirementSection(result: ret)
-                    case .tsp: TSPSection(rows: rows, result: ret)
+                    case .career: careerHero(rows)
+                    case .retirement: retirementHero(ret)
+                    case .tsp: tspHero(rows, ret)
                     }
-
-                    Text("Projections in today's pay tables grown by your raise assumption. Estimates only.")
+                    TabStrip(items: Mode.allCases.map { ($0, $0.rawValue) }, selection: $mode)
+                    Group {
+                        switch mode {
+                        case .career: careerBody(rows)
+                        case .retirement: retirementBody(ret)
+                        case .tsp: tspBody(rows, ret)
+                        }
+                    }
+                    .transition(.opacity)
+                    Text("Projection uses 2026 pay tables grown by your raise assumption. Estimates only.")
                         .font(.caption2).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding()
+                .padding(.horizontal)
+                .padding(.bottom, 24)
+                .animation(.snappy, value: store.profile)
             }
             .navigationTitle("Planner")
+            .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $showPromotions) { PromotionEditor() }
         }
     }
-}
 
-// MARK: - Shared controls
+    // MARK: - Shared tiles
 
-private struct IntStepper: View {
-    let title: String
-    @Binding var value: Int
-    let range: ClosedRange<Int>
-    var suffix = ""
-    var body: some View {
-        Stepper(value: $value, in: range) {
-            HStack { Text(title); Spacer(); Text("\(value)\(suffix)").monospacedDigit().foregroundStyle(.secondary) }
+    private var careerTiles: some View {
+        @Bindable var store = store
+        let p = store.profile
+        return LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            StepperTile(label: "Serve until", value: "\(p.careerLengthYOS) yrs",
+                        sub: "age \(p.entryAge + p.careerLengthYOS)",
+                        minus: { store.profile.careerLengthYOS = max(1, p.careerLengthYOS - 1) },
+                        plus: { store.profile.careerLengthYOS = min(40, p.careerLengthYOS + 1) })
+            StepperTile(label: "Raise per year", value: "\(p.annualRaisePct.formatted(.number.precision(.fractionLength(1))))%",
+                        minus: { store.profile.annualRaisePct = max(0, p.annualRaisePct - 0.5) },
+                        plus: { store.profile.annualRaisePct = min(10, p.annualRaisePct + 0.5) })
         }
     }
-}
 
-private struct PctStepper: View {
-    let title: String
-    @Binding var value: Double
-    let range: ClosedRange<Double>
-    var step = 0.25
-    var body: some View {
-        Stepper(value: $value, in: range, step: step) {
-            HStack {
-                Text(title); Spacer()
-                Text("\(value.formatted(.number.precision(.fractionLength(0...2))))%").monospacedDigit().foregroundStyle(.secondary)
+    // MARK: - Career
+
+    private func careerHero(_ rows: [CareerYear]) -> some View {
+        HeroCard {
+            Text("CAREER EARNINGS").font(.caption.weight(.bold)).opacity(0.8)
+            Text((rows.last?.cumulative ?? 0).usd0)
+                .font(.system(size: 42, weight: .bold, design: .rounded)).monospacedDigit()
+                .contentTransition(.numericText(value: rows.last?.cumulative ?? 0))
+                .minimumScaleFactor(0.6).lineLimit(1)
+            Text("Basic pay + BAS + BAH from now through \(store.profile.careerLengthYOS) years of service")
+                .font(.caption).opacity(0.8)
+            HStack(spacing: 8) {
+                HeroStat(title: "Final grade", value: rows.last?.grade.rawValue ?? store.profile.grade.rawValue)
+                HeroStat(title: "Final year", value: (rows.last?.annualTotal ?? 0).compactUSD)
+                HeroStat(title: "Years left", value: "\(rows.count)")
             }
         }
     }
-}
 
-// MARK: - Career
-
-private struct CareerSection: View {
-    @Environment(AppStore.self) private var store
-    let rows: [CareerYear]
-    @State private var showEditor = false
-
-    var body: some View {
-        @Bindable var store = store
+    private func careerBody(_ rows: [CareerYear]) -> some View {
         let promos = Planner.effectivePromotions(store.profile)
+        return VStack(spacing: 14) {
+            careerTiles
 
-        VStack(spacing: 16) {
-            Card(title: "Assumptions") {
-                IntStepper(title: "Career length", value: $store.profile.careerLengthYOS, range: 1...40, suffix: " yrs")
-                PctStepper(title: "Annual pay raise", value: $store.profile.annualRaisePct, range: 0...10)
-                Button {
-                    if store.profile.promotions.isEmpty { store.profile.promotions = promos }
-                    showEditor = true
-                } label: {
+            Button {
+                if store.profile.promotions.isEmpty { store.profile.promotions = promos }
+                showPromotions = true
+            } label: {
+                VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Label("Promotions", systemImage: "chevron.up.2")
+                        Label("Promotion timeline", systemImage: "chevron.up.2").font(.headline)
                         Spacer()
-                        Text(store.profile.promotions.isEmpty ? "Typical timeline" : "\(promos.count) custom")
-                            .foregroundStyle(.secondary)
+                        Text(store.profile.promotions.isEmpty ? "Typical" : "Custom")
+                            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                     }
-                }
-                .buttonStyle(.plain)
-                if !promos.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack {
-                            ForEach(promos) { p in
-                                Text("\(p.grade.rawValue) @ \(p.atYOS)")
-                                    .font(.caption.weight(.semibold))
-                                    .padding(.horizontal, 8).padding(.vertical, 4)
-                                    .background(Color.brandLight.opacity(0.15), in: Capsule())
+                    if promos.isEmpty {
+                        Text("No promotions planned — tap to add.").font(.subheadline).foregroundStyle(.secondary)
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 0) {
+                                timelineStop(store.profile.grade.rawValue, "now", first: true)
+                                ForEach(promos) { p in timelineStop(p.grade.rawValue, "yr \(p.atYOS)", first: false) }
                             }
                         }
                     }
                 }
+                .padding(14)
+                .background(.background.secondary, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
+            .buttonStyle(.plain)
 
-            if let last = rows.last {
-                Card {
-                    HStack(alignment: .top) {
-                        stat("Career earnings", last.cumulative, sub: "basic + BAS + BAH")
-                        Spacer()
-                        stat("Final year", last.annualTotal, sub: "\(last.grade.rawValue) at \(last.yos) YOS")
-                    }
-                }
-            }
-
-            Card(title: "Annual compensation") {
+            Card(title: "Pay each year") {
                 Chart {
                     ForEach(rows) { r in
-                        AreaMark(x: .value("YOS", r.yos), y: .value("Basic", r.annualBasic))
-                            .foregroundStyle(Color.brand.opacity(0.35))
+                        AreaMark(x: .value("YOS", r.yos), y: .value("Total", r.annualTotal))
+                            .foregroundStyle(LinearGradient(colors: [Color.brandLight.opacity(0.35), Color.brandLight.opacity(0.02)],
+                                                            startPoint: .top, endPoint: .bottom))
                             .interpolationMethod(.stepEnd)
                         LineMark(x: .value("YOS", r.yos), y: .value("Total", r.annualTotal))
                             .foregroundStyle(Color.brandLight)
                             .interpolationMethod(.stepEnd)
                     }
-                    ForEach(rows.filter { r in Planner.effectivePromotions(store.profile).contains { $0.atYOS == r.yos } }) { r in
+                    ForEach(rows.filter { r in promos.contains { $0.atYOS == r.yos } }) { r in
                         PointMark(x: .value("YOS", r.yos), y: .value("Total", r.annualTotal))
                             .foregroundStyle(.orange)
+                            .symbolSize(70)
                             .annotation(position: .top) { Text(r.grade.rawValue).font(.caption2.bold()) }
                     }
                 }
+                .chartXScale(domain: (rows.first?.yos ?? 0)...max(rows.last?.yos ?? 1, (rows.first?.yos ?? 0) + 1))
                 .chartXAxisLabel("Years of service")
-                .chartXScale(domain: (rows.first?.yos ?? 0)...max((rows.last?.yos ?? 1), (rows.first?.yos ?? 0) + 1))
                 .chartYAxis { AxisMarks { v in AxisGridLine(); AxisValueLabel { if let d = v.as(Double.self) { Text(d.compactUSD) } } } }
-                .frame(height: 220)
-                HStack(spacing: 14) {
-                    legend(Color.brand.opacity(0.35), "Basic pay")
-                    legend(Color.brandLight, "Basic + BAS + BAH")
-                    legend(.orange, "Promotion")
-                }
-                .font(.caption2)
+                .frame(height: 200)
             }
 
-            Card(title: "Year by year") {
-                ForEach(rows) { r in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("\(String(r.calendarYear)) · \(r.yos) YOS").font(.subheadline.weight(.semibold))
-                            Text("\(r.grade.rawValue) · age \(r.age)").font(.caption).foregroundStyle(.secondary)
+            DisclosureGroup(isExpanded: $showYears) {
+                VStack(spacing: 0) {
+                    ForEach(rows) { r in
+                        HStack {
+                            Text(String(r.calendarYear)).font(.subheadline.weight(.semibold)).frame(width: 48, alignment: .leading)
+                            Text("\(r.grade.rawValue) · \(r.yos) yrs").font(.subheadline).foregroundStyle(.secondary)
+                            Spacer()
+                            Text(r.annualTotal.usd0).font(.subheadline.weight(.semibold)).monospacedDigit()
                         }
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 1) {
-                            Text(r.annualTotal.usd0).monospacedDigit()
-                            Text("\(r.monthlyBasic.usd0)/mo basic").font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                        }
+                        .padding(.vertical, 8)
+                        if r.id != rows.last?.id { Divider() }
                     }
-                    if r.id != rows.last?.id { Divider() }
                 }
+                .padding(.top, 6)
+            } label: {
+                Label("Year-by-year detail", systemImage: "list.bullet").font(.headline)
+            }
+            .padding(14)
+            .background(.background.secondary, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+    }
+
+    private func timelineStop(_ grade: String, _ when: String, first: Bool) -> some View {
+        HStack(spacing: 0) {
+            if !first { Rectangle().fill(Color.brandLight.opacity(0.4)).frame(width: 18, height: 2) }
+            VStack(spacing: 2) {
+                Text(grade).font(.caption.weight(.bold))
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    .background(first ? Color.brandLight : Color.brandLight.opacity(0.15), in: Capsule())
+                    .foregroundStyle(first ? Color.white : Color.brandLight)
+                Text(when).font(.system(size: 9)).foregroundStyle(.secondary)
             }
         }
-        .sheet(isPresented: $showEditor) { PromotionEditor() }
     }
 
-    private func stat(_ title: String, _ v: Double, sub: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(v.usd0).font(.title3.bold()).monospacedDigit()
-            Text(sub).font(.caption2).foregroundStyle(.secondary)
+    // MARK: - Retirement
+
+    private func retirementHero(_ r: RetirementResult) -> some View {
+        let brsWins = r.brs.total >= r.legacy.total
+        return HeroCard {
+            Text(r.eligible ? "MONTHLY PENSION AT \(r.yos) YEARS" : "NO PENSION BEFORE 20 YEARS")
+                .font(.caption.weight(.bold)).opacity(0.8)
+            HStack(spacing: 10) {
+                pensionSide("BRS", r.brs, winner: brsWins, mine: store.profile.retirementSystem == .brs)
+                pensionSide("High-3", r.legacy, winner: !brsWins, mine: store.profile.retirementSystem == .high3)
+            }
+            Text("High-3 average \(r.high3.usd0)/mo · retire at age \(r.retireAge) as \(r.finalGrade.rawValue)")
+                .font(.caption).opacity(0.85)
         }
     }
 
-    private func legend(_ c: Color, _ t: String) -> some View {
-        HStack(spacing: 4) { Circle().fill(c).frame(width: 8, height: 8); Text(t) }
+    private func pensionSide(_ name: String, _ o: PensionOption, winner: Bool, mine: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Text(name).font(.subheadline.weight(.bold))
+                if mine { Text("YOU").font(.system(size: 9, weight: .heavy)).padding(.horizontal, 5).padding(.vertical, 2)
+                    .background(.white.opacity(0.25), in: Capsule()) }
+                Spacer()
+                if winner { Image(systemName: "crown.fill").font(.caption).foregroundStyle(.yellow) }
+            }
+            Text(o.monthly.usd0).font(.title.weight(.bold)).monospacedDigit()
+                .contentTransition(.numericText(value: o.monthly))
+                .lineLimit(1).minimumScaleFactor(0.6)
+            Text("\(o.multiplier.formatted(.percent.precision(.fractionLength(0...1)))) of High-3")
+                .font(.caption2).opacity(0.8)
+            Text("+ TSP \(o.tspAtRetirement.compactUSD)").font(.caption2.weight(.semibold)).opacity(0.9)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.white.opacity(winner ? 0.2 : 0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(.white.opacity(winner ? 0.5 : 0), lineWidth: 1.5))
+    }
+
+    private func retirementBody(_ r: RetirementResult) -> some View {
+        @Bindable var store = store
+        let p = store.profile
+        let diff = r.brs.total - r.legacy.total
+        return VStack(spacing: 14) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                StepperTile(label: "Retire at", value: "\(p.careerLengthYOS) yrs",
+                            minus: { store.profile.careerLengthYOS = max(1, p.careerLengthYOS - 1) },
+                            plus: { store.profile.careerLengthYOS = min(40, p.careerLengthYOS + 1) })
+                StepperTile(label: "Age you joined", value: "\(p.entryAge)",
+                            minus: { store.profile.entryAge = max(17, p.entryAge - 1) },
+                            plus: { store.profile.entryAge = min(45, p.entryAge + 1) })
+                StepperTile(label: "Plan to age", value: "\(p.lifeExpectancy)",
+                            minus: { store.profile.lifeExpectancy = max(60, p.lifeExpectancy - 1) },
+                            plus: { store.profile.lifeExpectancy = min(105, p.lifeExpectancy + 1) })
+                StepperTile(label: "Yearly COLA", value: "\(p.colaPct.formatted(.number.precision(.fractionLength(1))))%",
+                            minus: { store.profile.colaPct = max(0, p.colaPct - 0.5) },
+                            plus: { store.profile.colaPct = min(6, p.colaPct + 0.5) })
+            }
+
+            Card {
+                Picker("Your system", selection: $store.profile.retirementSystem) {
+                    ForEach(RetirementSystem.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Text(diff >= 0
+                     ? "BRS comes out \(diff.usd0) ahead to age \(p.lifeExpectancy), counting the government's TSP match."
+                     : "High-3 comes out \((-diff).usd0) ahead to age \(p.lifeExpectancy), even after BRS's TSP match.")
+                    .font(.subheadline.weight(.semibold))
+            }
+
+            Card(title: "Lifetime value") {
+                Chart {
+                    ForEach([r.brs, r.legacy]) { o in
+                        BarMark(x: .value("Amount", o.lifetime), y: .value("System", o.system == .brs ? "BRS" : "High-3"))
+                            .foregroundStyle(by: .value("Part", "Pension to age \(p.lifeExpectancy)"))
+                        BarMark(x: .value("Amount", o.tspAtRetirement), y: .value("System", o.system == .brs ? "BRS" : "High-3"))
+                            .foregroundStyle(by: .value("Part", "TSP at retirement"))
+                    }
+                }
+                .chartForegroundStyleScale(["Pension to age \(p.lifeExpectancy)": Color.brandLight, "TSP at retirement": Color.positive])
+                .chartXAxis { AxisMarks { v in AxisGridLine(); AxisValueLabel { if let d = v.as(Double.self) { Text(d.compactUSD) } } } }
+                .chartLegend(position: .top, alignment: .leading)
+                .frame(height: 150)
+                Text("Pension isn't discounted for inflation. BRS lump-sum and continuation pay aren't modeled.")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    // MARK: - TSP
+
+    private func tspHero(_ rows: [CareerYear], _ r: RetirementResult) -> some View {
+        let isBRS = store.profile.retirementSystem == .brs
+        let final = isBRS ? (rows.last?.tspWithGov ?? 0) : (rows.last?.tspMemberOnly ?? 0)
+        let at60 = Planner.grow(final, years: 60 - r.retireAge, rate: store.profile.tspReturnPct)
+        let gov = (rows.last?.tspWithGov ?? 0) - (rows.last?.tspMemberOnly ?? 0)
+        return HeroCard {
+            Text("TSP AT RETIREMENT · AGE \(r.retireAge)").font(.caption.weight(.bold)).opacity(0.8)
+            Text(final.usd0)
+                .font(.system(size: 42, weight: .bold, design: .rounded)).monospacedDigit()
+                .contentTransition(.numericText(value: final))
+                .minimumScaleFactor(0.6).lineLimit(1)
+            HStack(spacing: 8) {
+                HeroStat(title: r.retireAge < 60 ? "Grown to 60" : "At retirement", value: (r.retireAge < 60 ? at60 : final).compactUSD, tint: .positive)
+                HeroStat(title: "Gov't match", value: isBRS ? gov.compactUSD : "None")
+                HeroStat(title: "Return", value: "\(store.profile.tspReturnPct.formatted(.number.precision(.fractionLength(1))))%")
+            }
+        }
+    }
+
+    private struct Pt: Identifiable { let id = UUID(); let age: Int; let value: Double; let series: String }
+
+    private func tspBody(_ rows: [CareerYear], _ r: RetirementResult) -> some View {
+        @Bindable var store = store
+        let p = store.profile
+        let isBRS = p.retirementSystem == .brs
+        let memberPct = p.tspTraditionalPct + p.tspRothPct
+        let govRate = Planner.brsAgencyRate(memberPct: memberPct, yos: p.yos())
+        let pts: [Pt] = rows.flatMap { row -> [Pt] in
+            var a = [Pt(age: row.age, value: row.tspMemberOnly, series: "Your money")]
+            if isBRS { a.append(Pt(age: row.age, value: row.tspWithGov, series: "With BRS match")) }
+            return a
+        }
+        return VStack(spacing: 14) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                StepperTile(label: "You contribute", value: "\(memberPct.formatted())%", sub: "of basic pay",
+                            minus: { store.profile.tspTraditionalPct = max(0, p.tspTraditionalPct - 1) },
+                            plus: { store.profile.tspTraditionalPct = min(100, p.tspTraditionalPct + 1) })
+                StepperTile(label: "Annual return", value: "\(p.tspReturnPct.formatted(.number.precision(.fractionLength(1))))%",
+                            minus: { store.profile.tspReturnPct = max(0, p.tspReturnPct - 0.5) },
+                            plus: { store.profile.tspReturnPct = min(12, p.tspReturnPct + 0.5) })
+            }
+            Card {
+                LabeledContent("Current balance") {
+                    TextField("Balance", value: $store.profile.tspBalance, format: .currency(code: "USD"))
+                        .keyboardType(.decimalPad).multilineTextAlignment(.trailing).font(.headline)
+                }
+                if isBRS {
+                    HStack {
+                        Text("Government adds").foregroundStyle(.secondary)
+                        Spacer()
+                        Text(govRate.formatted(.percent.precision(.fractionLength(0...1)))).font(.headline)
+                    }
+                    if memberPct < 5 {
+                        Label("Put in at least 5% to get the full 4% BRS match.", systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption.weight(.semibold)).foregroundStyle(.orange)
+                    }
+                }
+            }
+            Card(title: "Growth") {
+                Chart(pts) { pt in
+                    LineMark(x: .value("Age", pt.age), y: .value("Balance", pt.value))
+                        .foregroundStyle(by: .value("Series", pt.series))
+                        .interpolationMethod(.catmullRom)
+                }
+                .chartForegroundStyleScale(["Your money": Color.brandLight, "With BRS match": Color.positive])
+                .chartXScale(domain: (rows.first?.age ?? 0)...max(rows.last?.age ?? 1, (rows.first?.age ?? 0) + 1))
+                .chartXAxisLabel("Age")
+                .chartYAxis { AxisMarks { v in AxisGridLine(); AxisValueLabel { if let d = v.as(Double.self) { Text(d.compactUSD) } } } }
+                .chartLegend(position: .top, alignment: .leading)
+                .frame(height: 210)
+            }
+        }
     }
 }
 
@@ -223,170 +381,6 @@ private struct PromotionEditor: View {
             .navigationTitle("Promotions")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        }
-    }
-}
-
-// MARK: - Retirement
-
-private struct RetirementSection: View {
-    @Environment(AppStore.self) private var store
-    let result: RetirementResult
-
-    var body: some View {
-        @Bindable var store = store
-        VStack(spacing: 16) {
-            Card(title: "Assumptions") {
-                IntStepper(title: "Retire at", value: $store.profile.careerLengthYOS, range: 1...40, suffix: " YOS")
-                IntStepper(title: "Age when you joined", value: $store.profile.entryAge, range: 17...45)
-                IntStepper(title: "Plan to age", value: $store.profile.lifeExpectancy, range: 60...105)
-                PctStepper(title: "Retirement COLA", value: $store.profile.colaPct, range: 0...6)
-                Picker("Your system", selection: $store.profile.retirementSystem) {
-                    ForEach(RetirementSystem.allCases) { Text($0.rawValue).tag($0) }
-                }
-            }
-
-            if !result.eligible {
-                Card {
-                    Label("No pension before 20 years of service.", systemImage: "info.circle")
-                        .font(.subheadline)
-                    Text("Under BRS you still keep the government TSP contributions (shown below).")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-
-            Card(title: "High-3 average") {
-                HStack {
-                    VStack(alignment: .leading) {
-                        Text(result.high3.usd0 + " / mo").font(.title2.bold()).monospacedDigit()
-                        Text("Final grade \(result.finalGrade.rawValue) · retire at age \(result.retireAge)")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                }
-            }
-
-            HStack(alignment: .top, spacing: 12) {
-                optionCard(result.legacy, highlight: store.profile.retirementSystem == .high3)
-                optionCard(result.brs, highlight: store.profile.retirementSystem == .brs)
-            }
-
-            Card(title: "Lifetime value (to age \(store.profile.lifeExpectancy))") {
-                Chart {
-                    ForEach([result.legacy, result.brs]) { o in
-                        BarMark(x: .value("System", o.system == .brs ? "BRS" : "High-3"), y: .value("Pension", o.lifetime))
-                            .foregroundStyle(by: .value("Part", "Pension"))
-                        BarMark(x: .value("System", o.system == .brs ? "BRS" : "High-3"), y: .value("TSP", o.tspAtRetirement))
-                            .foregroundStyle(by: .value("Part", "TSP at retirement"))
-                    }
-                }
-                .chartForegroundStyleScale(["Pension": Color.brand, "TSP at retirement": Color.green])
-                .chartYAxis { AxisMarks { v in AxisGridLine(); AxisValueLabel { if let d = v.as(Double.self) { Text(d.compactUSD) } } } }
-                .frame(height: 220)
-                let diff = result.brs.total - result.legacy.total
-                Text(diff >= 0
-                     ? "BRS comes out \(diff.usd0) ahead under these assumptions."
-                     : "Legacy High-3 comes out \((-diff).usd0) ahead under these assumptions.")
-                    .font(.subheadline.weight(.semibold))
-                Text("Pension totals aren't discounted for inflation; TSP is your projected balance at retirement, including BRS government contributions. BRS lump-sum and continuation pay options aren't modeled.")
-                    .font(.caption2).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func optionCard(_ o: PensionOption, highlight: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(o.system == .brs ? "BRS" : "High-3").font(.headline)
-                Spacer()
-                if highlight { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.brandLight) }
-            }
-            Text("\(o.multiplier.formatted(.percent.precision(.fractionLength(0...1)))) of High-3")
-                .font(.caption).foregroundStyle(.secondary)
-            Text(o.monthly.usd0).font(.title3.bold()).monospacedDigit()
-            Text("per month").font(.caption2).foregroundStyle(.secondary)
-            Divider()
-            Text("\(o.annual.usd0)/yr").font(.subheadline).monospacedDigit()
-            Text("TSP \(o.tspAtRetirement.usd0)").font(.caption).foregroundStyle(.secondary).monospacedDigit()
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-            .stroke(highlight ? Color.brandLight : .clear, lineWidth: 2))
-    }
-}
-
-// MARK: - TSP
-
-private struct TSPSection: View {
-    @Environment(AppStore.self) private var store
-    let rows: [CareerYear]
-    let result: RetirementResult
-
-    private struct Pt: Identifiable { let id = UUID(); let age: Int; let value: Double; let series: String }
-
-    var body: some View {
-        @Bindable var store = store
-        let isBRS = store.profile.retirementSystem == .brs
-        let memberPct = store.profile.tspTraditionalPct + store.profile.tspRothPct
-        let govRate = Planner.brsAgencyRate(memberPct: memberPct, yos: store.profile.yos())
-        let pts: [Pt] = rows.flatMap { r in
-            [Pt(age: r.age, value: r.tspMemberOnly, series: "Your contributions"),
-             Pt(age: r.age, value: r.tspWithGov, series: "With BRS match")]
-        }.filter { isBRS || $0.series == "Your contributions" }
-        let final = isBRS ? (rows.last?.tspWithGov ?? 0) : (rows.last?.tspMemberOnly ?? 0)
-        let at60 = Planner.grow(final, years: 60 - result.retireAge, rate: store.profile.tspReturnPct)
-
-        VStack(spacing: 16) {
-            Card(title: "Inputs") {
-                LabeledContent("Current balance") {
-                    TextField("Balance", value: $store.profile.tspBalance, format: .currency(code: "USD"))
-                        .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
-                }
-                PctStepper(title: "Annual return", value: $store.profile.tspReturnPct, range: 0...12)
-                LabeledContent("You contribute", value: "\(memberPct.formatted())% of basic")
-                if isBRS {
-                    LabeledContent("Government adds", value: govRate.formatted(.percent.precision(.fractionLength(0...1))))
-                    if memberPct < 5 {
-                        Label("Contribute at least 5% to get the full 4% BRS match.", systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption).foregroundStyle(.orange)
-                    }
-                }
-                Text("Change contribution % in Profile → Deductions.").font(.caption2).foregroundStyle(.secondary)
-            }
-
-            Card {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("At retirement (age \(result.retireAge))").font(.caption).foregroundStyle(.secondary)
-                        Text(final.usd0).font(.title2.bold()).monospacedDigit()
-                    }
-                    Spacer()
-                    if result.retireAge < 60 {
-                        VStack(alignment: .trailing, spacing: 3) {
-                            Text("Left to grow to 60").font(.caption).foregroundStyle(.secondary)
-                            Text(at60.usd0).font(.title2.bold()).monospacedDigit().foregroundStyle(.green)
-                        }
-                    }
-                }
-            }
-
-            Card(title: "Projected balance") {
-                Chart(pts) { p in
-                    LineMark(x: .value("Age", p.age), y: .value("Balance", p.value))
-                        .foregroundStyle(by: .value("Series", p.series))
-                }
-                .chartForegroundStyleScale(["Your contributions": Color.brandLight, "With BRS match": Color.green])
-                .chartXAxisLabel("Age")
-                .chartXScale(domain: (rows.first?.age ?? 0)...max((rows.last?.age ?? 1), (rows.first?.age ?? 0) + 1))
-                .chartYAxis { AxisMarks { v in AxisGridLine(); AxisValueLabel { if let d = v.as(Double.self) { Text(d.compactUSD) } } } }
-                .frame(height: 230)
-                if isBRS, let last = rows.last {
-                    Text("Government contributions add \((last.tspWithGov - last.tspMemberOnly).usd0) by retirement.")
-                        .font(.subheadline.weight(.semibold))
-                }
-            }
         }
     }
 }

@@ -11,7 +11,7 @@ struct CalculatorView: View {
     @Environment(AppStore.self) private var store
     @State private var section: Pane = Pane(rawValue: UserDefaults.standard.string(forKey: "uiTestPane") ?? "") ?? .overview
     @State private var showSettings = false
-    @FocusState private var zipFocused: Bool
+    @State private var showZIP = false
 
     var body: some View {
         @Bindable var store = store
@@ -21,15 +21,11 @@ struct CalculatorView: View {
 
         NavigationStack {
             ScrollView {
-                VStack(spacing: 14) {
-                    YearPicker(years: store.years, selection: $store.profile.payYear)
-                    inputs
+                VStack(spacing: 16) {
+                    hero(b, year: year)
+                    profileChips
                     if let b {
-                        totalCard(b, year: year)
-                        Picker("Section", selection: $section.animation(.snappy)) {
-                            ForEach(Pane.allCases) { Text($0.rawValue).tag($0) }
-                        }
-                        .pickerStyle(.segmented)
+                        TabStrip(items: Pane.allCases.map { ($0, $0.rawValue) }, selection: $section)
                         Group {
                             switch section {
                             case .overview: overview(b)
@@ -38,12 +34,7 @@ struct CalculatorView: View {
                             case .taxes: taxesSection(b)
                             }
                         }
-                        .transition(.opacity)
-                    } else {
-                        ContentUnavailableView(
-                            "\(store.profile.grade.rawValue) isn't paid at \(yos) YOS",
-                            systemImage: "questionmark.circle",
-                            description: Text("\(store.profile.grade.rawValue) starts at over \(year.minimumYOS(for: store.profile.grade)) years. Change grade or years of service above."))
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
                     Text(year.effectiveNote)
                         .font(.caption2).foregroundStyle(.secondary)
@@ -54,7 +45,7 @@ struct CalculatorView: View {
                 .animation(.snappy, value: store.profile)
             }
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("Pay Calculator")
+            .navigationTitle("MilPay")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -70,217 +61,208 @@ struct CalculatorView: View {
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
-                    Button("Done") { zipFocused = false }
+                    Button("Done") { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
                 }
             }
             .sheet(isPresented: $showSettings) { ProfileView() }
+            .sheet(isPresented: $showZIP) { ZIPSheet(zip: $store.profile.zip) }
         }
     }
 
-    // MARK: - Inputs
+    // MARK: - Hero
 
-    private var inputs: some View {
+    private func hero(_ b: PayBreakdown?, year: PayYear) -> some View {
         @Bindable var store = store
         let p = store.profile
-        let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+        return HeroCard {
+            HeroSegments(items: store.years.map { ($0.year, $0.shortLabel) }, selection: $store.profile.payYear)
 
-        return LazyVGrid(columns: columns, spacing: 10) {
-            FieldTile(label: "Branch") {
-                Menu {
-                    Picker("Branch", selection: $store.profile.branch) {
-                        ForEach(Branch.allCases) { Label($0.rawValue, systemImage: $0.symbol).tag($0) }
-                    }
-                } label: { MenuValue(text: p.branch.rawValue) }
-            }
-            FieldTile(label: "Status") {
-                Menu {
-                    Picker("Status", selection: $store.profile.status) {
-                        ForEach(DutyStatus.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                } label: { MenuValue(text: p.status.rawValue) }
-            }
-            FieldTile(label: "Pay grade") {
-                Menu {
-                    ForEach(GradeCategory.allCases) { cat in
-                        Picker(cat.rawValue, selection: $store.profile.grade) {
-                            ForEach(Grade.allCases.filter { $0.category == cat }) { g in
-                                Text("\(g.rawValue) · \(p.branch.title(g))").tag(g)
-                            }
-                        }
-                        .pickerStyle(.inline)
-                    }
-                } label: { MenuValue(text: p.grade.rawValue, sub: p.branch.title(p.grade)) }
-            }
-            FieldTile(label: "Years of service") {
-                if p.usePEBD {
-                    MenuValue(text: "\(p.yos()) yrs", sub: "from PEBD", chevron: false)
-                } else {
-                    Menu {
-                        Picker("Years", selection: $store.profile.yearsOfService) {
-                            ForEach(0...40, id: \.self) { y in
-                                Text(y == 0 ? "Under 1" : (y == 1 ? "1 year" : "\(y) years")).tag(y)
-                            }
-                        }
-                    } label: {
-                        MenuValue(text: "\(p.yearsOfService) yrs", sub: yosColumnLabel(p.yearsOfService))
-                    }
-                }
-            }
-            if p.status.isDrilling {
-                FieldTile(label: "Drills per month") {
-                    Stepper(value: $store.profile.drillsPerMonth, in: 0...16) {
-                        Text("\(p.drillsPerMonth)").font(.headline).monospacedDigit()
-                    }
-                }
-            } else {
-                FieldTile(label: "Duty station ZIP") {
-                    TextField("e.g. 22060", text: $store.profile.zip)
-                        .font(.headline)
-                        .keyboardType(.numberPad)
-                        .focused($zipFocused)
-                        .onChange(of: store.profile.zip) { _, new in
-                            let digits = String(new.filter(\.isNumber).prefix(5))
-                            if digits != new { store.profile.zip = digits }
-                            if digits.count == 5 { zipFocused = false; store.profile.bahAuto = true }
-                        }
-                    if let db = BAHDatabase.shared, let m = p.mhaIndex {
-                        Text(db.name(m)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                    } else if p.zip.count == 5 {
-                        Text("ZIP not found").font(.caption2).foregroundStyle(.orange)
-                    }
-                }
-            }
-            FieldTile(label: "Dependents") {
-                Picker("Dependents", selection: $store.profile.hasDependents) {
-                    Text("None").tag(false)
-                    Text("With").tag(true)
-                }
-                .pickerStyle(.segmented)
-            }
-        }
-    }
-
-    private func yosColumnLabel(_ yos: Int) -> String {
-        let i = PayYear.columnIndex(forYOS: yos)
-        return i == 0 ? "pay column: under 2" : "pay column: over \(PayData.yosLabels[i])"
-    }
-
-    // MARK: - Total
-
-    private func totalCard(_ b: PayBreakdown, year: PayYear) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("Total monthly pay", systemImage: store.profile.branch.symbol)
-                    .font(.subheadline.weight(.semibold))
+            HStack(alignment: .firstTextBaseline) {
+                Text("\(p.grade.rawValue) · \(p.yos()) YRS · \(p.status == .active ? "ACTIVE" : p.status.rawValue.uppercased())")
+                    .font(.caption.weight(.bold)).opacity(0.8)
                 Spacer()
-                Button {
-                    store.profile.includeTaxes.toggle()
-                } label: {
-                    Label(store.profile.includeTaxes ? "Taxes on" : "Taxes off",
-                          systemImage: store.profile.includeTaxes ? "checkmark.circle.fill" : "circle")
+                Button { store.profile.includeTaxes.toggle() } label: {
+                    Label(p.includeTaxes ? "Taxes on" : "Taxes off",
+                          systemImage: p.includeTaxes ? "checkmark.circle.fill" : "circle")
                         .font(.caption2.weight(.bold))
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(.white.opacity(0.2), in: Capsule())
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(.white.opacity(0.18), in: Capsule())
                 }
                 .buttonStyle(.plain)
+            }
+
+            if let b {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Total monthly pay").font(.subheadline).opacity(0.8)
+                    Text(b.gross.usd)
+                        .font(.system(size: 46, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .contentTransition(.numericText(value: b.gross))
+                        .minimumScaleFactor(0.6).lineLimit(1)
+                    Text("\((b.gross * 12).usd) annual compensation")
+                        .font(.subheadline).opacity(0.85)
+                        .contentTransition(.numericText(value: b.gross))
+                }
+
+                StackedBar(segments: [
+                    .init(id: "Basic", value: b.basic, color: .white),
+                    .init(id: "BAH", value: b.bah, color: .positive),
+                    .init(id: "BAS", value: b.bas, color: .orange),
+                    .init(id: "Special", value: b.specialTaxable + b.specialTaxFree, color: .purple),
+                ], height: 10, onDark: true)
+
+                HStack(spacing: 8) {
+                    HeroStat(title: p.includeTaxes ? "Take-home" : "Before taxes", value: b.net.usd0)
+                    HeroStat(title: "Per paycheck", value: b.perPaycheck.usd0)
+                    HeroStat(title: "Tax-free", value: b.taxFree.usd0)
+                }
                 if year.isProjected {
-                    Text("PROJECTED").font(.caption2.weight(.bold))
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(.white.opacity(0.2), in: Capsule())
+                    Label("2027 is projected — Congress set a 6% / 5% ceiling, final rate not yet published.", systemImage: "sparkles")
+                        .font(.caption2).opacity(0.8)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(p.grade.rawValue) isn't paid at \(p.yos()) years").font(.title3.bold())
+                    Text("\(p.grade.rawValue) starts at over \(year.minimumYOS(for: p.grade)) years of service. Adjust below.")
+                        .font(.subheadline).opacity(0.85)
                 }
             }
-            Text(b.gross.usd)
-                .font(.system(size: 42, weight: .bold, design: .rounded))
-                .monospacedDigit()
-                .contentTransition(.numericText(value: b.gross))
-                .minimumScaleFactor(0.6)
-            Text("\((b.gross * 12).usd0) annual compensation")
-                .font(.subheadline).opacity(0.85)
-                .contentTransition(.numericText(value: b.gross))
-            HStack(spacing: 0) {
-                miniStat(store.profile.includeTaxes ? "Take-home" : "Pre-tax net", b.net)
-                miniStat("Per paycheck", b.perPaycheck)
-                miniStat("Tax-free", b.taxFree)
-            }
-            .padding(.top, 4)
         }
-        .foregroundStyle(.white)
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LinearGradient(colors: [.brand, .brandLight], startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
-    private func miniStat(_ title: String, _ v: Double) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.caption2).opacity(0.8)
-            Text(v.usd0).font(.headline).monospacedDigit()
-                .contentTransition(.numericText(value: v))
+    // MARK: - Profile chips
+
+    private var profileChips: some View {
+        @Bindable var store = store
+        let p = store.profile
+        return VStack(alignment: .leading, spacing: 8) {
+            SectionLabel(text: "Your info · tap to change")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    Menu {
+                        Picker("Branch", selection: $store.profile.branch) {
+                            ForEach(Branch.allCases) { Label($0.rawValue, systemImage: $0.symbol).tag($0) }
+                        }
+                    } label: { ChipLabel(icon: p.branch.symbol, caption: "Branch", value: p.branch.rawValue) }
+
+                    Menu {
+                        ForEach(GradeCategory.allCases) { cat in
+                            Picker(cat.rawValue, selection: $store.profile.grade) {
+                                ForEach(Grade.allCases.filter { $0.category == cat }) { g in
+                                    Text("\(g.rawValue) · \(p.branch.title(g))").tag(g)
+                                }
+                            }
+                            .pickerStyle(.inline)
+                        }
+                    } label: { ChipLabel(icon: "star.fill", caption: p.branch.title(p.grade), value: p.grade.rawValue) }
+
+                    if p.usePEBD {
+                        ChipLabel(icon: "calendar", caption: "From PEBD", value: "\(p.yos()) yrs")
+                    } else {
+                        Menu {
+                            Picker("Years", selection: $store.profile.yearsOfService) {
+                                ForEach(0...40, id: \.self) { y in
+                                    Text(y == 0 ? "Under 1 year" : (y == 1 ? "1 year" : "\(y) years")).tag(y)
+                                }
+                            }
+                        } label: { ChipLabel(icon: "calendar", caption: "Service", value: "\(p.yearsOfService) yrs") }
+                    }
+
+                    if p.status.isDrilling {
+                        Menu {
+                            Picker("Drills", selection: $store.profile.drillsPerMonth) {
+                                ForEach(0...16, id: \.self) { Text("\($0) drills / month").tag($0) }
+                            }
+                        } label: { ChipLabel(icon: "figure.run", caption: "Drills / mo", value: "\(p.drillsPerMonth)") }
+                    } else {
+                        Button { showZIP = true } label: {
+                            ChipLabel(icon: "mappin.and.ellipse", caption: mhaCaption,
+                                      value: p.zip.isEmpty ? "Add ZIP" : p.zip, accent: p.zip.isEmpty)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Button { store.profile.hasDependents.toggle() } label: {
+                        ChipLabel(icon: p.hasDependents ? "person.2.fill" : "person.fill",
+                                  caption: "Dependents", value: p.hasDependents ? "With" : "None")
+                    }
+                    .buttonStyle(.plain)
+
+                    Menu {
+                        Picker("Status", selection: $store.profile.status) {
+                            ForEach(DutyStatus.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                    } label: { ChipLabel(icon: "shield.lefthalf.filled", caption: "Status", value: p.status.rawValue) }
+                }
+                .padding(.vertical, 2)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var mhaCaption: String {
+        guard let db = BAHDatabase.shared, let m = store.profile.mhaIndex else { return "Duty ZIP" }
+        let name = db.name(m)
+        return String(name.prefix(22))
     }
 
     // MARK: - Overview
 
-    private struct Part: Identifiable { let id: String; let value: Double; let color: Color }
+    private struct Part: Identifiable { let id: String; let icon: String; let value: Double; let color: Color; let note: String }
 
     private func overview(_ b: PayBreakdown) -> some View {
         let parts = [
-            Part(id: store.profile.status.isDrilling ? "Drill pay" : "Basic pay", value: b.basic, color: .brand),
-            Part(id: "Housing (BAH)", value: b.bah, color: .green),
-            Part(id: "Food (BAS)", value: b.bas, color: .orange),
-            Part(id: "Special & bonus", value: b.specialTaxable + b.specialTaxFree, color: .purple),
+            Part(id: store.profile.status.isDrilling ? "Drill pay" : "Basic pay", icon: "banknote", value: b.basic, color: .brandLight, note: "Taxable"),
+            Part(id: "Housing (BAH)", icon: "house.fill", value: b.bah, color: .positive, note: "Tax-free"),
+            Part(id: "Food (BAS)", icon: "fork.knife", value: b.bas, color: .orange, note: "Tax-free"),
+            Part(id: "Special & bonus", icon: "star.circle.fill", value: b.specialTaxable + b.specialTaxFree, color: .purple, note: "Varies"),
         ]
         return VStack(spacing: 14) {
-            Card(title: "Pay breakdown") {
-                HStack(spacing: 16) {
-                    Chart(parts.filter { $0.value > 0 }) { part in
-                        SectorMark(angle: .value("Amount", part.value), innerRadius: .ratio(0.62), angularInset: 1.5)
-                            .cornerRadius(4)
+            Card {
+                ForEach(parts) { part in
+                    HStack(spacing: 12) {
+                        Image(systemName: part.icon)
+                            .font(.subheadline)
                             .foregroundStyle(part.color)
-                    }
-                    .frame(width: 128, height: 128)
-                    .chartBackground { _ in
-                        VStack(spacing: 0) {
-                            Text(b.gross.usd0).font(.subheadline.bold()).monospacedDigit()
-                            Text("TOTAL / MO").font(.system(size: 8, weight: .semibold)).foregroundStyle(.secondary)
+                            .frame(width: 34, height: 34)
+                            .background(part.color.opacity(0.15), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(part.id).font(.subheadline.weight(.semibold))
+                            Text("\(part.note) · \((part.value / max(b.gross, 1)).formatted(.percent.precision(.fractionLength(0))))")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
+                        Spacer()
+                        Text(part.value > 0 ? part.value.usd : "—")
+                            .font(.body.weight(.semibold)).monospacedDigit()
+                            .contentTransition(.numericText(value: part.value))
                     }
-                    VStack(alignment: .leading, spacing: 9) {
-                        ForEach(parts) { part in
-                            HStack(spacing: 6) {
-                                Circle().fill(part.color).frame(width: 8, height: 8)
-                                Text(part.id).font(.caption)
-                                Spacer()
-                                VStack(alignment: .trailing, spacing: 0) {
-                                    Text(part.value > 0 ? part.value.usd0 : "—").font(.caption.weight(.semibold)).monospacedDigit()
-                                    Text((part.value / max(b.gross, 1)).formatted(.percent.precision(.fractionLength(0))))
-                                        .font(.system(size: 9)).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
+                    if part.id != parts.last?.id { Divider().padding(.leading, 46) }
+                }
+                Divider()
+                HStack {
+                    Text("Total").font(.headline)
+                    Spacer()
+                    Text(b.gross.usd).font(.headline).monospacedDigit()
                 }
             }
-            Card(title: "Quick stats") {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 14) {
-                    quick("Monthly basic pay", b.basic.usd)
-                    quick("Annual basic pay", (b.basic * 12).usd0)
-                    quick("Annual total", (b.gross * 12).usd0)
-                    quick("Tax-free share", (b.taxFree / max(b.gross, 1)).formatted(.percent.precision(.fractionLength(0))))
-                    quick("Est. take-home / yr", (b.net * 12).usd0)
-                    quick("Civilian equivalent", b.civilianEquivalentAnnual.usd0)
-                }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                quick("Annual basic pay", (b.basic * 12).usd0, "banknote")
+                quick("Annual total", (b.gross * 12).usd0, "chart.bar.fill")
+                quick("Tax-free share", (b.taxFree / max(b.gross, 1)).formatted(.percent.precision(.fractionLength(0))), "leaf.fill")
+                quick("Civilian equivalent", b.civilianEquivalentAnnual.usd0, "briefcase.fill")
             }
             specialPaysCard
         }
     }
 
-    private func quick(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+    private func quick(_ title: String, _ value: String, _ icon: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Image(systemName: icon).font(.caption).foregroundStyle(Color.brandLight)
+            Text(value).font(.title3.weight(.bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
             Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.headline).monospacedDigit()
         }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private var specialPaysCard: some View {

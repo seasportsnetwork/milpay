@@ -1,203 +1,299 @@
 import SwiftUI
 import Charts
 
+/// Side-by-side "what if" comparisons: another year, a promotion, or a PCS move.
 struct CompareView: View {
+    enum Mode: String, CaseIterable, Identifiable {
+        case years = "Years", promotion = "Promotion", move = "PCS Move"
+        var id: String { rawValue }
+        var icon: String {
+            switch self { case .years: return "calendar"; case .promotion: return "chevron.up.2"; case .move: return "shippingbox.fill" }
+        }
+    }
+
     @Environment(AppStore.self) private var store
-    @State private var holdYOS = true
+    @State private var mode: Mode = Mode(rawValue: UserDefaults.standard.string(forKey: "uiTestCompare") ?? "") ?? .years
+    @State private var promoGrade: Grade? = nil
+    @State private var promoYOS: Int? = nil
+    @State private var moveZIP = UserDefaults.standard.string(forKey: "uiTestMoveZIP") ?? ""
+    @State private var moveDependents: Bool? = nil
+    @State private var showMoveZIP = false
+
+    // MARK: Scenarios
+
+    private struct Scenario {
+        let title: String
+        let subtitle: String
+        let breakdown: PayBreakdown?
+    }
+
+    private func scenarios() -> [Scenario] {
+        let p = store.profile
+        let yos = p.yos()
+        switch mode {
+        case .years:
+            let ya = store.year(p.compareFromYear), yb = store.year(p.compareToYear)
+            return [Scenario(title: ya.shortLabel, subtitle: "\(p.grade.rawValue) · \(yos) yrs",
+                             breakdown: PayCalculator.compute(profile: p, year: ya, yos: yos)),
+                    Scenario(title: yb.shortLabel, subtitle: "\(p.grade.rawValue) · \(yos) yrs",
+                             breakdown: PayCalculator.compute(profile: p, year: yb, yos: yos))]
+        case .promotion:
+            let y = store.year(p.payYear)
+            var q = p
+            q.grade = promoGrade ?? p.grade.nextUp ?? p.grade
+            q.usePEBD = false
+            q.yearsOfService = promoYOS ?? yos
+            return [Scenario(title: "Now", subtitle: "\(p.grade.rawValue) · \(yos) yrs",
+                             breakdown: PayCalculator.compute(profile: p, year: y, yos: yos)),
+                    Scenario(title: "Promoted", subtitle: "\(q.grade.rawValue) · \(q.yearsOfService) yrs",
+                             breakdown: PayCalculator.compute(profile: q, year: y, yos: q.yearsOfService))]
+        case .move:
+            let y = store.year(p.payYear)
+            var q = p
+            q.zip = moveZIP
+            q.bahAuto = true
+            q.hasDependents = moveDependents ?? p.hasDependents
+            q.stationedInStateOverride = nil
+            let here = areaName(p.zip) ?? "Current station"
+            let there = moveZIP.count == 5 ? (areaName(moveZIP) ?? moveZIP) : "Pick a ZIP"
+            return [Scenario(title: "Here", subtitle: here, breakdown: PayCalculator.compute(profile: p, year: y, yos: yos)),
+                    Scenario(title: "New station", subtitle: there,
+                             breakdown: moveZIP.count == 5 ? PayCalculator.compute(profile: q, year: y, yos: yos) : nil)]
+        }
+    }
+
+    private func areaName(_ zip: String) -> String? {
+        guard let db = BAHDatabase.shared, let m = db.mhaIndex(forZIP: zip) else { return nil }
+        return db.name(m)
+    }
+
+    // MARK: Body
 
     var body: some View {
-        @Bindable var store = store
-        let from = store.profile.compareFromYear
-        let to = store.profile.compareToYear
-        let a = store.breakdown(from, holdYOS: holdYOS)
-        let b = store.breakdown(to, holdYOS: holdYOS)
+        let s = scenarios()
+        let a = s[0], b = s[1]
 
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    Card {
-                        HStack {
-                            yearMenu("From", selection: $store.profile.compareFromYear)
-                            Image(systemName: "arrow.right").foregroundStyle(.secondary)
-                            yearMenu("To", selection: $store.profile.compareToYear)
-                        }
-                        Toggle("Same years of service", isOn: $holdYOS)
-                            .font(.subheadline)
-                        Text(holdYOS
-                             ? "Shows the effect of the pay raise alone at \(store.profile.yos()) YOS."
-                             : "Uses your YOS in each year (set a PEBD in Profile) — raise + longevity.")
-                            .font(.caption).foregroundStyle(.secondary)
+                    modePicker
+                    hero(a, b)
+                    controls
+                    if let x = a.breakdown, let y = b.breakdown {
+                        table(x, y, a.title, b.title)
+                        chart(x, y, a.title, b.title)
                     }
-
-                    if let a, let b {
-                        deltaCard(a, b)
-                        annualCard(a, b)
-                    } else {
-                        ContentUnavailableView("Not on the pay table", systemImage: "tablecells",
-                                               description: Text("Your grade has no rate at this many years of service in one of these years."))
-                    }
-
-                    basicByYearChart
-                    payCurveChart
-                    raiseByGradeChart(from: from, to: to)
                 }
-                .padding()
+                .padding(.horizontal)
+                .padding(.bottom, 24)
+                .animation(.snappy, value: store.profile)
+                .animation(.snappy, value: mode)
             }
-            .navigationTitle("Compare Years")
+            .navigationTitle("Compare")
+            .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $showMoveZIP) { ZIPSheet(zip: $moveZIP, title: "New duty station ZIP") }
         }
     }
 
-    private func yearMenu(_ title: String, selection: Binding<Int>) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Picker(title, selection: selection) {
+    private var modePicker: some View {
+        HStack(spacing: 8) {
+            ForEach(Mode.allCases) { m in
+                let on = m == mode
+                Button { withAnimation(.snappy) { mode = m } } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: m.icon).font(.headline)
+                        Text(m.rawValue).font(.caption.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .foregroundStyle(on ? Color.white : Color.primary)
+                    .background(on ? Color.brandLight : Color.secondary.opacity(0.12),
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: Hero
+
+    private func hero(_ a: Scenario, _ b: Scenario) -> some View {
+        HeroCard {
+            HStack(alignment: .top, spacing: 10) {
+                side(a, highlight: false)
+                Image(systemName: "arrow.right").font(.headline).opacity(0.7).padding(.top, 18)
+                side(b, highlight: true)
+            }
+            if let x = a.breakdown, let y = b.breakdown {
+                Divider().overlay(.white.opacity(0.3))
+                Text("Change in total monthly pay").font(.subheadline).opacity(0.8)
+                BigDelta(value: y.gross - x.gross)
+                HStack(spacing: 8) {
+                    HeroStat(title: "Per year", value: ((y.gross - x.gross) * 12).signedUSD0,
+                             tint: deltaTint(y.gross - x.gross))
+                    HeroStat(title: store.profile.includeTaxes ? "Take-home / mo" : "Pre-tax / mo",
+                             value: (y.net - x.net).signedUSD0, tint: deltaTint(y.net - x.net))
+                    HeroStat(title: "Change", value: x.gross > 0 ? ((y.gross - x.gross) / x.gross).signedPct : "—",
+                             tint: deltaTint(y.gross - x.gross))
+                }
+            } else {
+                Text(mode == .move ? "Enter the new duty station ZIP below." : "One of these isn't on the pay table at those years of service.")
+                    .font(.subheadline).opacity(0.85)
+            }
+        }
+    }
+
+    private func deltaTint(_ v: Double) -> Color {
+        v > 0.004 ? Color.positive : (v < -0.004 ? Color.negative : .white)
+    }
+
+    private func side(_ s: Scenario, highlight: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(s.title.uppercased()).font(.caption2.weight(.bold)).opacity(0.75)
+            Text(s.breakdown?.gross.usd0 ?? "—")
+                .font(.title2.weight(.bold)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.6)
+            Text(s.subtitle).font(.caption).opacity(0.8).lineLimit(2)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.white.opacity(highlight ? 0.18 : 0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    // MARK: Controls
+
+    private var controls: some View {
+        @Bindable var store = store
+        let p = store.profile
+        let g = promoGrade ?? p.grade.nextUp ?? p.grade
+        let y = promoYOS ?? p.yos()
+        let deps = moveDependents ?? p.hasDependents
+
+        return VStack(alignment: .leading, spacing: 8) {
+            SectionLabel(text: "Compare against")
+            switch mode {
+            case .years:
+                HStack(spacing: 8) {
+                    yearMenu("From", $store.profile.compareFromYear)
+                    yearMenu("To", $store.profile.compareToYear)
+                    Spacer(minLength: 0)
+                }
+                Text("Same grade, years of service and ZIP — shows the raise and BAH change between years.")
+                    .font(.caption).foregroundStyle(.secondary)
+            case .promotion:
+                HStack(spacing: 8) {
+                    Menu {
+                        ForEach(GradeCategory.allCases) { cat in
+                            Section(cat.rawValue) {
+                                ForEach(Grade.allCases.filter { $0.category == cat }) { gr in
+                                    Button("\(gr.rawValue) · \(p.branch.title(gr))") { promoGrade = gr }
+                                }
+                            }
+                        }
+                    } label: { ChipLabel(icon: "star.fill", caption: "New grade", value: g.rawValue, accent: true) }
+                    StepperTile(label: "Years of service", value: "\(y)",
+                                minus: { promoYOS = max(0, y - 1) },
+                                plus: { promoYOS = min(40, y + 1) })
+                }
+                Text("Uses \(store.year(p.payYear).shortLabel) pay tables with your ZIP and dependents, so BAH moves to the new grade's rate.")
+                    .font(.caption).foregroundStyle(.secondary)
+            case .move:
+                HStack(spacing: 8) {
+                    Button { showMoveZIP = true } label: {
+                        ChipLabel(icon: "mappin.and.ellipse", caption: "New ZIP",
+                                  value: moveZIP.isEmpty ? "Add ZIP" : moveZIP, accent: true)
+                    }
+                    .buttonStyle(.plain)
+                    Button { moveDependents = !deps } label: {
+                        ChipLabel(icon: deps ? "person.2.fill" : "person.fill", caption: "Dependents", value: deps ? "With" : "None")
+                    }
+                    .buttonStyle(.plain)
+                    Spacer(minLength: 0)
+                }
+                Text("Compares BAH and state-tax treatment at the new duty station using \(store.year(p.payYear).shortLabel) rates.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func yearMenu(_ caption: String, _ binding: Binding<Int>) -> some View {
+        Menu {
+            Picker(caption, selection: binding) {
                 ForEach(store.years) { Text($0.label).tag($0.year) }
             }
-            .labelsHidden()
-            .pickerStyle(.menu)
+        } label: {
+            ChipLabel(icon: "calendar", caption: caption, value: store.year(binding.wrappedValue).shortLabel, accent: caption == "To")
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func row(_ label: String, _ x: Double, _ y: Double) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+    // MARK: Table
+
+    private struct Row { let label: String; let a: Double; let b: Double; let bold: Bool }
+
+    private func table(_ x: PayBreakdown, _ y: PayBreakdown, _ ta: String, _ tb: String) -> some View {
+        var rows: [Row] = [
+            Row(label: "Basic pay", a: x.basic, b: y.basic, bold: false),
+            Row(label: "Housing (BAH)", a: x.bah, b: y.bah, bold: false),
+            Row(label: "Food (BAS)", a: x.bas, b: y.bas, bold: false),
+        ]
+        if x.specialTaxable + x.specialTaxFree + y.specialTaxable + y.specialTaxFree > 0 {
+            rows.append(Row(label: "Special pay", a: x.specialTaxable + x.specialTaxFree, b: y.specialTaxable + y.specialTaxFree, bold: false))
+        }
+        rows.append(Row(label: "Total pay", a: x.gross, b: y.gross, bold: true))
+        if store.profile.includeTaxes { rows.append(Row(label: "Taxes", a: -x.taxes, b: -y.taxes, bold: false)) }
+        rows.append(Row(label: store.profile.includeTaxes ? "Take-home" : "Before taxes", a: x.net, b: y.net, bold: true))
+
+        return Card {
             HStack {
-                Text(label).font(.subheadline.weight(.semibold))
-                Spacer()
-                Text("\(x.usd) → \(y.usd)")
-                    .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                Text(" ").frame(maxWidth: .infinity, alignment: .leading)
+                Text(ta).font(.caption.weight(.bold)).foregroundStyle(.secondary).frame(width: 74, alignment: .trailing)
+                Text(tb).font(.caption.weight(.bold)).foregroundStyle(.secondary).frame(width: 74, alignment: .trailing)
+                Text("Change").font(.caption.weight(.bold)).foregroundStyle(.secondary).frame(width: 70, alignment: .trailing)
             }
-            DeltaText(delta: y - x, percent: x > 0 ? (y - x) / x : nil)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-        }
-    }
-
-    private func deltaCard(_ a: PayBreakdown, _ b: PayBreakdown) -> some View {
-        Card(title: "Monthly") {
-            row("Basic pay", a.basic, b.basic)
-            Divider()
-            row("BAS", a.bas, b.bas)
-            Divider()
-            if a.bah > 0 || b.bah > 0 {
-                row("BAH", a.bah, b.bah)
-                Divider()
-            }
-            row("Gross pay", a.gross, b.gross)
-            Divider()
-            row("Est. taxes", a.taxes, b.taxes)
-            Divider()
-            row("Take-home", a.net, b.net)
-            if !holdYOS {
-                Text("YOS: \(a.yos) → \(b.yos)").font(.caption).foregroundStyle(.secondary)
-            }
-            Text(store.profile.bahAuto ? "BAH uses each year's rate for your ZIP (2027 uses 2026). Special pays held constant." : "BAH and special pays are held at your Profile amounts.")
-                .font(.caption2).foregroundStyle(.secondary)
-        }
-    }
-
-    private func annualCard(_ a: PayBreakdown, _ b: PayBreakdown) -> some View {
-        Card(title: "Per year") {
-            HStack(alignment: .top) {
-                stat("Gross", b.gross * 12, delta: (b.gross - a.gross) * 12)
-                Spacer()
-                stat("Take-home", b.net * 12, delta: (b.net - a.net) * 12)
-            }
-        }
-    }
-
-    private func stat(_ title: String, _ value: Double, delta: Double) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(value.usd0).font(.title2.bold()).monospacedDigit()
-            Text(delta.signedUSD0 + " / yr")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(delta >= 0 ? Color.green : Color.red)
-        }
-    }
-
-    // MARK: Charts
-
-    private struct YearPoint: Identifiable { let id = UUID(); let label: String; let value: Double; let projected: Bool }
-
-    private var basicByYearChart: some View {
-        let yos = store.profile.yos()
-        let points: [YearPoint] = store.years.compactMap { y in
-            y.basicPay(store.profile.grade, yos: yos, e1UnderFour: store.profile.e1UnderFourMonths)
-                .map { YearPoint(label: y.shortLabel, value: $0, projected: y.isProjected) }
-        }
-        return Card(title: "Basic pay by year — \(store.profile.grade.rawValue), \(yos) YOS") {
-            Chart(points) { p in
-                BarMark(x: .value("Year", p.label), y: .value("Monthly", p.value))
-                    .foregroundStyle(p.projected ? Color.brandLight.opacity(0.45) : Color.brand)
-                    .cornerRadius(6)
-                    .annotation(position: .top) {
-                        Text(p.value.usd0).font(.caption2.weight(.semibold)).monospacedDigit()
-                    }
-            }
-            .chartYAxis { AxisMarks(format: .currency(code: "USD").precision(.fractionLength(0))) }
-            .frame(height: 200)
-            Text("* projected").font(.caption2).foregroundStyle(.secondary)
-        }
-    }
-
-    private struct CurvePoint: Identifiable { let id = UUID(); let year: String; let yos: Int; let value: Double }
-
-    private var payCurveChart: some View {
-        let grade = store.profile.grade
-        var pts: [CurvePoint] = []
-        for y in store.years {
-            for (i, t) in PayData.yosThresholds.enumerated() {
-                if let v = y.table[grade.rawValue]?[i] {
-                    pts.append(CurvePoint(year: y.shortLabel, yos: t, value: min(v, grade.isGeneralOfficer ? y.capGeneralOfficer : y.capOther)))
+            ForEach(rows.indices, id: \.self) { i in
+                let r = rows[i]
+                let d = r.b - r.a
+                if r.bold { Divider() }
+                HStack {
+                    Text(r.label).font(r.bold ? .subheadline.weight(.semibold) : .subheadline)
+                        .frame(maxWidth: .infinity, alignment: .leading).lineLimit(1).minimumScaleFactor(0.8)
+                    Text(r.a.usd0).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+                        .frame(width: 74, alignment: .trailing)
+                    Text(r.b.usd0).font(.subheadline.weight(.semibold)).monospacedDigit()
+                        .frame(width: 74, alignment: .trailing)
+                    Text(abs(d) < 0.5 ? "—" : d.signedUSD0)
+                        .font(.caption.weight(.bold)).monospacedDigit()
+                        .foregroundStyle(abs(d) < 0.5 ? Color.secondary : (d > 0 ? Color.positive : Color.negative))
+                        .frame(width: 70, alignment: .trailing)
                 }
             }
         }
-        let current = store.profile.yos()
-        return Card(title: "\(grade.rawValue) pay across a career") {
-            Chart {
-                ForEach(pts) { p in
-                    LineMark(x: .value("YOS", p.yos), y: .value("Monthly", p.value))
-                        .interpolationMethod(.stepEnd)
-                        .foregroundStyle(by: .value("Year", p.year))
-                }
-                RuleMark(x: .value("You", current))
-                    .foregroundStyle(.secondary)
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                    .annotation(position: .top, alignment: .leading) {
-                        Text("You").font(.caption2).foregroundStyle(.secondary)
-                    }
-            }
-            .chartXAxisLabel("Years of service")
-            .chartYAxis { AxisMarks(format: .currency(code: "USD").precision(.fractionLength(0))) }
-            .chartYScale(domain: .automatic(includesZero: false))
-            .frame(height: 230)
-        }
     }
 
-    private struct GradeRaise: Identifiable { let id = UUID(); let grade: String; let pct: Double }
+    // MARK: Chart
 
-    private func raiseByGradeChart(from: Int, to: Int) -> some View {
-        let ya = store.year(from), yb = store.year(to)
-        let yos = store.profile.yos()
-        let order: [Grade] = [.e1, .e2, .e3, .e4, .e5, .e6, .e7, .e8, .e9, .w1, .w2, .w3, .w4, .w5, .o1, .o2, .o3, .o4, .o5, .o6, .o7, .o8, .o9, .o10]
-        let data: [GradeRaise] = order.compactMap { g in
-            let col = PayYear.columnIndex(forYOS: yos)
-            // Fall back to the first YOS column the grade appears in.
-            let idx = (ya.table[g.rawValue]?[col] != nil) ? col : (ya.table[g.rawValue]?.firstIndex { $0 != nil } ?? col)
-            let t = PayData.yosThresholds[idx]
-            guard let x = ya.basicPay(g, yos: t), let y = yb.basicPay(g, yos: t), x > 0 else { return nil }
-            return GradeRaise(grade: g.rawValue, pct: (y - x) / x)
-        }
-        return Card(title: "Raise by grade, \(from) → \(to)") {
-            Chart(data) { d in
-                BarMark(x: .value("Grade", d.grade), y: .value("Raise", d.pct))
-                    .foregroundStyle(d.grade == store.profile.grade.rawValue ? Color.orange : Color.brandLight)
+    private struct Bar: Identifiable { let id = UUID(); let part: String; let who: String; let value: Double }
+
+    private func chart(_ x: PayBreakdown, _ y: PayBreakdown, _ ta: String, _ tbIn: String) -> some View {
+        let tb = tbIn == ta ? tbIn + " (B)" : tbIn   // keep legend keys unique
+        let net = store.profile.includeTaxes ? "Take-home" : "Net"
+        let bars: [Bar] = [
+            Bar(part: "Basic", who: ta, value: x.basic), Bar(part: "Basic", who: tb, value: y.basic),
+            Bar(part: "BAH", who: ta, value: x.bah), Bar(part: "BAH", who: tb, value: y.bah),
+            Bar(part: "BAS", who: ta, value: x.bas), Bar(part: "BAS", who: tb, value: y.bas),
+            Bar(part: net, who: ta, value: x.net), Bar(part: net, who: tb, value: y.net),
+        ]
+        return Card(title: "Side by side") {
+            Chart(bars) { bar in
+                BarMark(x: .value("Part", bar.part), y: .value("Amount", bar.value))
+                    .foregroundStyle(by: .value("Scenario", bar.who))
+                    .position(by: .value("Scenario", bar.who))
+                    .cornerRadius(5)
             }
-            .chartYAxis { AxisMarks(format: FloatingPointFormatStyle<Double>.Percent().precision(.fractionLength(0))) }
-            .chartXAxis { AxisMarks { _ in AxisValueLabel().font(.system(size: 7)) } }
-            .frame(height: 180)
-            Text("At \(yos) YOS (or the grade's first column). Caps on senior officer pay can flatten raises.")
-                .font(.caption2).foregroundStyle(.secondary)
+            .chartForegroundStyleScale([ta: Color.brandLight.opacity(0.4), tb: Color.brandLight])
+            .chartYAxis { AxisMarks { v in AxisGridLine(); AxisValueLabel { if let d = v.as(Double.self) { Text(d.compactUSD) } } } }
+            .chartLegend(position: .top, alignment: .leading)
+            .frame(height: 210)
         }
     }
 }
