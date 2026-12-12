@@ -5,6 +5,19 @@ struct PlannerView: View {
     enum Mode: String, CaseIterable, Identifiable {
         case career = "Career", retirement = "Retirement", tsp = "TSP"
         var id: String { rawValue }
+        var tab: String {
+            switch self { case .career: return "Earnings"; case .retirement: return "Pension"; case .tsp: return "TSP Savings" }
+        }
+        var icon: String {
+            switch self { case .career: return "chart.line.uptrend.xyaxis"; case .retirement: return "building.columns.fill"; case .tsp: return "banknote.fill" }
+        }
+        var explainer: String {
+            switch self {
+            case .career: return "How much you'll earn from today until you leave, including promotions and yearly raises."
+            case .retirement: return "Your monthly military pension if you serve 20+ years — Blended Retirement (BRS) vs. the old High-3 system."
+            case .tsp: return "How big your Thrift Savings Plan (your 401k) could be when you get out, including the BRS government match."
+            }
+        }
     }
 
     @Environment(AppStore.self) private var store
@@ -19,12 +32,17 @@ struct PlannerView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    modePicker
+                    Label(mode.explainer, systemImage: "info.circle")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     switch mode {
                     case .career: careerHero(rows)
                     case .retirement: retirementHero(ret)
                     case .tsp: tspHero(rows, ret)
                     }
-                    TabStrip(items: Mode.allCases.map { ($0, $0.rawValue) }, selection: $mode)
+                    SectionLabel(text: "Adjust your plan")
                     Group {
                         switch mode {
                         case .career: careerBody(rows)
@@ -44,6 +62,27 @@ struct PlannerView: View {
             .navigationTitle("Planner")
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $showPromotions) { PromotionEditor() }
+        }
+    }
+
+    private var modePicker: some View {
+        HStack(spacing: 8) {
+            ForEach(Mode.allCases) { m in
+                let on = m == mode
+                Button { withAnimation(.snappy) { mode = m } } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: m.icon).font(.headline)
+                        Text(m.tab).font(.caption.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .foregroundStyle(on ? Color.white : Color.primary)
+                    .background(on ? Color.brandLight : Color.secondary.opacity(0.12),
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 

@@ -91,7 +91,7 @@ struct CompareView: View {
             }
             .navigationTitle("Compare")
             .navigationBarTitleDisplayMode(.inline)
-            .sheet(isPresented: $showMoveZIP) { ZIPSheet(zip: $moveZIP, title: "New duty station ZIP") }
+            .sheet(isPresented: $showMoveZIP) { ZIPSheet(zip: $moveZIP, title: "New duty station") }
         }
     }
 
@@ -99,7 +99,10 @@ struct CompareView: View {
         HStack(spacing: 8) {
             ForEach(Mode.allCases) { m in
                 let on = m == mode
-                Button { withAnimation(.snappy) { mode = m } } label: {
+                Button {
+                    withAnimation(.snappy) { mode = m }
+                    if m == .move && moveZIP.isEmpty { showMoveZIP = true }
+                } label: {
                     VStack(spacing: 4) {
                         Image(systemName: m.icon).font(.headline)
                         Text(m.rawValue).font(.caption.weight(.semibold))
@@ -109,6 +112,7 @@ struct CompareView: View {
                     .foregroundStyle(on ? Color.white : Color.primary)
                     .background(on ? Color.brandLight : Color.secondary.opacity(0.12),
                                 in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(.plain)
             }
@@ -123,6 +127,7 @@ struct CompareView: View {
                 side(a, highlight: false)
                 Image(systemName: "arrow.right").font(.headline).opacity(0.7).padding(.top, 18)
                 side(b, highlight: true)
+                    .onTapGesture { if mode == .move { showMoveZIP = true } }
             }
             if let x = a.breakdown, let y = b.breakdown {
                 Divider().overlay(.white.opacity(0.3))
@@ -137,7 +142,7 @@ struct CompareView: View {
                              tint: deltaTint(y.gross - x.gross))
                 }
             } else {
-                Text(mode == .move ? "Enter the new duty station ZIP below." : "One of these isn't on the pay table at those years of service.")
+                Text(mode == .move ? "Tap \"New station\" to search a city, base or ZIP." : "One of these isn't on the pay table at those years of service.")
                     .font(.subheadline).opacity(0.85)
             }
         }
@@ -200,8 +205,8 @@ struct CompareView: View {
             case .move:
                 HStack(spacing: 8) {
                     Button { showMoveZIP = true } label: {
-                        ChipLabel(icon: "mappin.and.ellipse", caption: "New ZIP",
-                                  value: moveZIP.isEmpty ? "Add ZIP" : moveZIP, accent: true)
+                        ChipLabel(icon: "mappin.and.ellipse", caption: "New station",
+                                  value: moveZIP.isEmpty ? "Search city, base or ZIP" : (areaName(moveZIP) ?? moveZIP), accent: true)
                     }
                     .buttonStyle(.plain)
                     Button { moveDependents = !deps } label: {

@@ -236,42 +236,148 @@ extension Grade {
     }
 }
 
-/// Sheet for typing a duty-station ZIP with live housing-area lookup.
+/// Bundled search index: military installations and U.S. cities → representative ZIP.
+final class PlacesIndex {
+    struct Place: Identifiable, Hashable {
+        let id: String
+        let title: String
+        let subtitle: String
+        let zip: String
+        let isBase: Bool
+    }
+    private struct Raw: Decodable { let bases: [[String]]; let cities: [[String]] }
+
+    static let shared = PlacesIndex()
+    private var bases: [(name: String, zip: String, key: String)] = []
+    private var cities: [(city: String, st: String, zip: String, key: String)] = []
+
+    private init() {
+        guard let url = Bundle.main.url(forResource: "places", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let raw = try? JSONDecoder().decode(Raw.self, from: data) else { return }
+        bases = raw.bases.compactMap { $0.count == 2 ? ($0[0], $0[1], Self.norm($0[0])) : nil }
+        cities = raw.cities.compactMap { $0.count == 3 ? ($0[0], $0[1], $0[2], Self.norm("\($0[0]) \($0[1])")) : nil }
+    }
+
+    static func norm(_ s: String) -> String {
+        s.lowercased().folding(options: .diacriticInsensitive, locale: nil)
+            .replacingOccurrences(of: ",", with: " ").replacingOccurrences(of: ".", with: "")
+            .split(separator: " ").joined(separator: " ")
+    }
+
+    func search(_ text: String) -> [Place] {
+        let q = Self.norm(text)
+        guard q.count >= 2 else { return [] }
+        let db = BAHDatabase.shared
+        func area(_ zip: String) -> String {
+            guard let db, let m = db.mhaIndex(forZIP: zip) else { return "" }
+            return db.name(m)
+        }
+        let words = q.split(separator: " ").map(String.init)
+        let b = bases.filter { item in words.allSatisfy { w in item.key.contains(w) } }.prefix(8)
+            .map { Place(id: "b" + $0.name, title: $0.name, subtitle: "\($0.zip) · \(area($0.zip))", zip: $0.zip, isBase: true) }
+        let starts = cities.filter { $0.key.hasPrefix(q) }
+        let contains = starts.count < 20 ? cities.filter { c in !c.key.hasPrefix(q) && words.allSatisfy { w in c.key.contains(w) } } : []
+        let c = (starts + contains).prefix(25)
+            .map { Place(id: "c\($0.city)\($0.st)", title: "\($0.city), \($0.st)", subtitle: "\($0.zip) · \(area($0.zip))", zip: $0.zip, isBase: false) }
+        return Array(b) + Array(c)
+    }
+}
+
+/// Location picker: type a ZIP, a city ("San Diego") or a base ("Eglin", "Fort Bragg").
 struct ZIPSheet: View {
     @Binding var zip: String
-    var title = "Duty station ZIP"
+    var title = "Duty station"
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: Bool
+    @State private var query = ""
 
     var body: some View {
+        let isZIP = !query.isEmpty && query.allSatisfy(\.isNumber)
+        let results = isZIP ? [] : PlacesIndex.shared.search(query)
+
         NavigationStack {
-            VStack(alignment: .leading, spacing: 16) {
-                TextField("e.g. 22060", text: $zip)
-                    .font(.system(size: 40, weight: .bold, design: .rounded))
-                    .keyboardType(.numberPad)
-                    .focused($focused)
-                    .onChange(of: zip) { _, new in
-                        let d = String(new.filter(\.isNumber).prefix(5))
-                        if d != new { zip = d }
+            List {
+                Section {
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField("ZIP, city or base", text: $query)
+                            .font(.title3.weight(.semibold))
+                            .textInputAutocapitalization(.words)
+                            .autocorrectionDisabled()
+                            .focused($focused)
+                            .submitLabel(.done)
+                        if !query.isEmpty {
+                            Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                                .buttonStyle(.plain)
+                        }
                     }
-                if let db = BAHDatabase.shared, let m = db.mhaIndex(forZIP: zip) {
-                    Label("\(db.name(m)) (\(db.code(m)))", systemImage: "mappin.and.ellipse")
-                        .font(.headline).foregroundStyle(Color.brandLight)
-                } else if zip.count == 5 {
-                    Label("ZIP not found in the DTMO table", systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
-                } else {
-                    Text("Use your duty station ZIP — BAH is based on where you're stationed.")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                } footer: {
+                    if query.isEmpty {
+                        Text("Try \"92136\", \"San Diego\", \"Eglin\" or \"Fort Bragg\". BAH is based on your duty station.")
+                    }
                 }
-                Spacer()
+
+                if isZIP {
+                    Section {
+                        let z = String(query.prefix(5))
+                        if z.count == 5, let db = BAHDatabase.shared, let m = db.mhaIndex(forZIP: z) {
+                            Button { pick(z) } label: {
+                                row(icon: "mappin.circle.fill", title: z, subtitle: "\(db.name(m)) (\(db.code(m)))", tint: .brandLight)
+                            }
+                        } else if z.count == 5 {
+                            Label("ZIP not found in the DTMO table", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                        } else {
+                            Text("Keep typing — 5 digits").foregroundStyle(.secondary)
+                        }
+                    }
+                } else if !results.isEmpty {
+                    let bases = results.filter(\.isBase)
+                    let cities = results.filter { !$0.isBase }
+                    if !bases.isEmpty {
+                        Section("Installations") {
+                            ForEach(bases) { p in
+                                Button { pick(p.zip) } label: { row(icon: "building.columns.fill", title: p.title, subtitle: p.subtitle, tint: .orange) }
+                            }
+                        }
+                    }
+                    if !cities.isEmpty {
+                        Section("Cities") {
+                            ForEach(cities) { p in
+                                Button { pick(p.zip) } label: { row(icon: "mappin.circle.fill", title: p.title, subtitle: p.subtitle, tint: .brandLight) }
+                            }
+                        }
+                    }
+                } else if query.count >= 2 {
+                    Text("No matches. Try a ZIP code instead.").foregroundStyle(.secondary)
+                }
+
+                if !zip.isEmpty, let db = BAHDatabase.shared, let m = db.mhaIndex(forZIP: zip) {
+                    Section("Current") {
+                        row(icon: "checkmark.circle.fill", title: zip, subtitle: db.name(m), tint: .positive)
+                    }
+                }
             }
-            .padding(24)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .onAppear { focused = true }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.large])
+    }
+
+    private func pick(_ z: String) {
+        zip = z
+        dismiss()
+    }
+
+    private func row(icon: String, title: String, subtitle: String, tint: Color) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).font(.title3).foregroundStyle(tint)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.body.weight(.semibold)).foregroundStyle(.primary)
+                Text(subtitle).font(.caption).foregroundStyle(.secondary)
+            }
+        }
     }
 }
