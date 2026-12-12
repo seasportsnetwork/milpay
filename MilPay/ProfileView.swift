@@ -152,8 +152,9 @@ struct AboutView: View {
                 Text("BAH 2023–2026: DTMO BAH ASCII tables for all housing areas, with the DTMO ZIP-to-MHA file. 2027 uses 2026 rates until DTMO publishes.")
             }
             Section("Taxes") {
-                Text("Federal tax is an annualized estimate using IRS brackets and the standard deduction for each year (2027 uses 2026 values). Actual withholding depends on your W-4 and can differ.")
-                Text("Social Security 6.2% up to the wage base; Medicare 1.45%. BAS, BAH and tax-free special pays are excluded.")
+                Text("Federal withholding follows IRS Publication 15-T (percentage method) for each year — 2025, 2026 and 2027 tables — using your Form W-4 entries (2020+ or pre-2020 allowances). This is the method DFAS uses.")
+                Text("Social Security 6.2% up to the wage base; Medicare 1.45% (+0.9% over $200,000). BAS, BAH and tax-free special pays are excluded.")
+                Text("State tax: 2026 brackets, standard deductions, exemptions and credits (Tax Foundation) with each state's treatment of resident active-duty pay (Air Force benefits fact sheet). It's an annual liability estimate; DFAS state withholding can differ, and income phase-outs in some states are simplified. 'Head of household' uses single state brackets.")
             }
             Section("Privacy") {
                 Text("No ads, no accounts, no tracking. Everything stays on this device.")

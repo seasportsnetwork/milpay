@@ -173,6 +173,16 @@ struct CalculatorView: View {
                 Label("Total monthly pay", systemImage: store.profile.branch.symbol)
                     .font(.subheadline.weight(.semibold))
                 Spacer()
+                Button {
+                    store.profile.includeTaxes.toggle()
+                } label: {
+                    Label(store.profile.includeTaxes ? "Taxes on" : "Taxes off",
+                          systemImage: store.profile.includeTaxes ? "checkmark.circle.fill" : "circle")
+                        .font(.caption2.weight(.bold))
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(.white.opacity(0.2), in: Capsule())
+                }
+                .buttonStyle(.plain)
                 if year.isProjected {
                     Text("PROJECTED").font(.caption2.weight(.bold))
                         .padding(.horizontal, 6).padding(.vertical, 2)
@@ -188,7 +198,7 @@ struct CalculatorView: View {
                 .font(.subheadline).opacity(0.85)
                 .contentTransition(.numericText(value: b.gross))
             HStack(spacing: 0) {
-                miniStat("Take-home", b.net)
+                miniStat(store.profile.includeTaxes ? "Take-home" : "Pre-tax net", b.net)
                 miniStat("Per paycheck", b.perPaycheck)
                 miniStat("Tax-free", b.taxFree)
             }
@@ -429,36 +439,130 @@ struct CalculatorView: View {
     private func taxesSection(_ b: PayBreakdown) -> some View {
         @Bindable var store = store
         let p = store.profile
+        let st = StateTax.find(p.stateCode)
+
         return VStack(spacing: 14) {
-            Card(title: "Your settings") {
-                Picker("Filing status", selection: $store.profile.filingStatus) {
-                    Text("Single").tag(FilingStatus.single)
-                    Text("Married jointly").tag(FilingStatus.married)
-                }
-                .pickerStyle(.segmented)
-                pctRow("State income tax", $store.profile.stateTaxPct, 0...13, 0.25)
-                pctRow("TSP Traditional", $store.profile.tspTraditionalPct, 0...100, 1)
-                pctRow("TSP Roth", $store.profile.tspRothPct, 0...100, 1)
-                LabeledContent("SGLI / month") {
-                    TextField("SGLI", value: $store.profile.sgliMonthly, format: .currency(code: "USD"))
-                        .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+            Card {
+                Toggle(isOn: $store.profile.includeTaxes) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Include taxes").font(.headline)
+                        Text(p.includeTaxes ? "Take-home is after federal, FICA and state tax." : "Showing pay before any taxes.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
-            Card(title: "Estimated deductions") {
-                AmountRow(label: "Federal income tax", amount: b.federal, detail: "\(b.marginalRate.formatted(.percent)) bracket", negative: true)
-                AmountRow(label: "Social Security", amount: b.socialSecurity, negative: true)
-                AmountRow(label: "Medicare", amount: b.medicare, negative: true)
-                if b.state > 0 { AmountRow(label: "State tax", amount: b.state, negative: true) }
+
+            if p.includeTaxes {
+                Card(title: "Federal — Form W-4") {
+                    Picker("W-4 version", selection: $store.profile.w4Legacy) {
+                        Text("2020 or later").tag(false)
+                        Text("2019 or earlier").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+
+                    if p.w4Legacy {
+                        Picker("Marital status", selection: $store.profile.legacyMarried) {
+                            Text("Single").tag(false)
+                            Text("Married").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        intStepper("Allowances", $store.profile.legacyAllowances, 0...20)
+                    } else {
+                        Picker("Filing status (Step 1c)", selection: $store.profile.filingStatus) {
+                            ForEach(FilingStatus.allCases) { Text($0.short).tag($0) }
+                        }
+                        Toggle("Step 2: multiple jobs / spouse works", isOn: $store.profile.w4Step2)
+                        intStepper("Step 3: children under 17", $store.profile.w4Children, 0...12, note: "$2,200 each")
+                        intStepper("Step 3: other dependents", $store.profile.w4OtherDependents, 0...12, note: "$500 each")
+                        moneyRow("Step 4(a): other income / yr", $store.profile.w4OtherIncome)
+                        moneyRow("Step 4(b): deductions / yr", $store.profile.w4Deductions)
+                    }
+                    moneyRow(p.w4Legacy ? "Additional withholding / mo" : "Step 4(c): extra withholding / mo", $store.profile.w4ExtraMonthly)
+                    Toggle("Exempt from withholding", isOn: $store.profile.w4Exempt)
+                    Text("Matches IRS Pub. 15-T percentage method, the same method DFAS uses for your LES.")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+
+                Card(title: "State — legal residence (HOR/SLR)") {
+                    Picker("State", selection: $store.profile.stateCode) {
+                        Text("Select…").tag("")
+                        ForEach(StateTax.all) { s in Text(s.name).tag(s.code) }
+                    }
+                    if let st {
+                        Label(st.summary, systemImage: st.treatment == .taxed ? "exclamationmark.circle.fill" : "checkmark.seal.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(st.treatment == .taxed ? Color.orange : Color.green)
+                        Text(st.note).font(.caption).foregroundStyle(.secondary)
+                        if st.treatment == .exemptIfStationedOutside {
+                            Toggle(isOn: Binding(
+                                get: { store.profile.isStationedInHomeState },
+                                set: { store.profile.stationedInStateOverride = $0 })) {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("Stationed in \(st.name)")
+                                    if let d = p.dutyState, p.stationedInStateOverride == nil {
+                                        Text("Auto from duty ZIP (\(d))").font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                        if st.treatment == .taxed || st.treatment == .exemptIfStationedOutside {
+                            Text("Uses the federal filing status and dependents above. Estimated annual liability ÷ 12.")
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                    pctRow(p.stateCode == "MD" ? "County / local tax" : "Local income tax", $store.profile.localTaxPct, 0...5, 0.05)
+                }
+
+                Card(title: "Estimated monthly taxes") {
+                    AmountRow(label: "Federal income tax", amount: b.federal,
+                              detail: b.marginalRate > 0 ? "\(b.marginalRate.formatted(.percent)) bracket" : nil, negative: true)
+                    AmountRow(label: "Social Security (6.2%)", amount: b.socialSecurity, negative: true)
+                    AmountRow(label: "Medicare (1.45%)", amount: b.medicare, negative: true)
+                    AmountRow(label: st.map { "\($0.name) tax" } ?? "State tax", amount: b.state - b.local, negative: true)
+                    if b.local > 0 { AmountRow(label: "Local tax", amount: b.local, negative: true) }
+                    Divider()
+                    AmountRow(label: "Total taxes", amount: b.taxes, negative: true, bold: true)
+                    HStack {
+                        Text("Effective rate on gross pay").font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Text((b.taxes / max(b.gross, 1)).formatted(.percent.precision(.fractionLength(1))))
+                            .font(.caption.weight(.semibold)).monospacedDigit()
+                    }
+                }
+            }
+
+            Card(title: "Other deductions") {
+                pctRow("TSP Traditional (pre-tax)", $store.profile.tspTraditionalPct, 0...100, 1)
+                pctRow("TSP Roth", $store.profile.tspRothPct, 0...100, 1)
+                moneyRow("SGLI / month", $store.profile.sgliMonthly)
                 if b.tspTraditional > 0 { AmountRow(label: "TSP Traditional", amount: b.tspTraditional, negative: true) }
                 if b.tspRoth > 0 { AmountRow(label: "TSP Roth", amount: b.tspRoth, negative: true) }
-                if b.sgli > 0 { AmountRow(label: "SGLI", amount: b.sgli, negative: true) }
                 ForEach(p.otherDeductions) { AmountRow(label: $0.name, amount: $0.amount, negative: true) }
                 Divider()
-                AmountRow(label: "Take-home / month", amount: b.net, bold: true)
+                AmountRow(label: p.includeTaxes ? "Take-home / month" : "Take-home before taxes", amount: b.net, bold: true)
                 AmountRow(label: "Per paycheck (1st & 15th)", amount: b.perPaycheck)
             }
-            Text("BAH, BAS and tax-free special pays aren't taxed. Many states don't tax military pay — set state tax to 0% if yours doesn't.")
-                .font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+
+    private func intStepper(_ title: String, _ value: Binding<Int>, _ range: ClosedRange<Int>, note: String? = nil) -> some View {
+        Stepper(value: value, in: range) {
+            HStack {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                    if let note { Text(note).font(.caption2).foregroundStyle(.secondary) }
+                }
+                Spacer()
+                Text("\(value.wrappedValue)").monospacedDigit().foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func moneyRow(_ title: String, _ value: Binding<Double>) -> some View {
+        LabeledContent(title) {
+            TextField(title, value: value, format: .currency(code: "USD"))
+                .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                .frame(maxWidth: 130)
         }
     }
 

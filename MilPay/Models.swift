@@ -46,7 +46,11 @@ struct LineItem: Codable, Identifiable, Equatable, Hashable {
 enum FilingStatus: String, Codable, CaseIterable, Identifiable {
     case single = "Single"
     case married = "Married Filing Jointly"
+    case headOfHousehold = "Head of Household"
     var id: String { rawValue }
+    var short: String {
+        switch self { case .single: return "Single / MFS"; case .married: return "Married jointly"; case .headOfHousehold: return "Head of household" }
+    }
 }
 
 enum RetirementSystem: String, Codable, CaseIterable, Identifiable {
@@ -95,7 +99,23 @@ struct Profile: Codable, Equatable {
     var tspRothPct: Double = 0
     var sgliMonthly: Double = 26
     var filingStatus: FilingStatus = .married
-    var stateTaxPct: Double = 0
+    var stateTaxPct: Double = 0          // legacy, unused
+    var includeTaxes: Bool = true
+    // Form W-4
+    var w4Legacy: Bool = false           // 2019-or-earlier W-4 (allowances)
+    var w4Step2: Bool = false
+    var w4Children: Int = 0              // qualifying children under 17 ($2,200 each)
+    var w4OtherDependents: Int = 0       // other dependents ($500 each)
+    var w4OtherIncome: Double = 0        // Step 4(a), annual
+    var w4Deductions: Double = 0         // Step 4(b), annual
+    var w4ExtraMonthly: Double = 0       // Step 4(c), per month
+    var w4Exempt: Bool = false
+    var legacyMarried: Bool = true
+    var legacyAllowances: Int = 0
+    // State
+    var stateCode: String = ""           // state of legal residence (HOR/SLR)
+    var stationedInStateOverride: Bool? = nil
+    var localTaxPct: Double = 0
     var otherDeductions: [LineItem] = []
 
     // Projection
@@ -133,7 +153,14 @@ struct Profile: Codable, Equatable {
         bahMonthly = v(.bahMonthly, d.bahMonthly); receivesBAS = v(.receivesBAS, d.receivesBAS); specialPays = v(.specialPays, d.specialPays)
         tspTraditionalPct = v(.tspTraditionalPct, d.tspTraditionalPct); tspRothPct = v(.tspRothPct, d.tspRothPct)
         sgliMonthly = v(.sgliMonthly, d.sgliMonthly); filingStatus = v(.filingStatus, d.filingStatus)
-        stateTaxPct = v(.stateTaxPct, d.stateTaxPct); otherDeductions = v(.otherDeductions, d.otherDeductions)
+        stateTaxPct = v(.stateTaxPct, d.stateTaxPct); includeTaxes = v(.includeTaxes, d.includeTaxes)
+        w4Legacy = v(.w4Legacy, d.w4Legacy); w4Step2 = v(.w4Step2, d.w4Step2); w4Children = v(.w4Children, d.w4Children)
+        w4OtherDependents = v(.w4OtherDependents, d.w4OtherDependents); w4OtherIncome = v(.w4OtherIncome, d.w4OtherIncome)
+        w4Deductions = v(.w4Deductions, d.w4Deductions); w4ExtraMonthly = v(.w4ExtraMonthly, d.w4ExtraMonthly)
+        w4Exempt = v(.w4Exempt, d.w4Exempt); legacyMarried = v(.legacyMarried, d.legacyMarried)
+        legacyAllowances = v(.legacyAllowances, d.legacyAllowances); stateCode = v(.stateCode, d.stateCode)
+        stationedInStateOverride = (try? c.decodeIfPresent(Bool.self, forKey: .stationedInStateOverride)) ?? nil
+        localTaxPct = v(.localTaxPct, d.localTaxPct); otherDeductions = v(.otherDeductions, d.otherDeductions)
         projectedJuniorRaisePct = v(.projectedJuniorRaisePct, d.projectedJuniorRaisePct)
         projectedSeniorRaisePct = v(.projectedSeniorRaisePct, d.projectedSeniorRaisePct)
         retirementSystem = v(.retirementSystem, d.retirementSystem); promotions = v(.promotions, d.promotions)
@@ -158,6 +185,16 @@ struct Profile: Codable, Equatable {
         guard let next = PayData.yosThresholds.first(where: { $0 > current }),
               let when = Calendar.current.date(byAdding: .year, value: next, to: pebd) else { return nil }
         return (next, when)
+    }
+
+    /// Duty station state from the ZIP, if known.
+    var dutyState: String? { StateTax.stateForZIP(zip) }
+
+    /// Whether you're stationed in your state of legal residence (auto from ZIP unless overridden).
+    var isStationedInHomeState: Bool {
+        if let o = stationedInStateOverride { return o }
+        guard let d = dutyState else { return false }
+        return d == stateCode
     }
 
     var mhaIndex: Int? { BAHDatabase.shared?.mhaIndex(forZIP: zip) }

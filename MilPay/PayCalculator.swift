@@ -21,6 +21,7 @@ struct PayBreakdown {
 
     var marginalRate: Double
     var stateRate: Double
+    var local: Double = 0
 
     var taxable: Double { basic + specialTaxable }
     var taxFree: Double { bas + bah + specialTaxFree }
@@ -38,21 +39,6 @@ struct PayBreakdown {
 }
 
 enum PayCalculator {
-    static func federalTax(annualTaxable: Double, status: FilingStatus, params: TaxParams) -> (tax: Double, marginal: Double) {
-        let std = status == .married ? params.standardMarried : params.standardSingle
-        let brackets = status == .married ? params.married : params.single
-        var income = max(0, annualTaxable - std)
-        var lower = 0.0, tax = 0.0, marginal = brackets.first?.rate ?? 0.10
-        for b in brackets where income > 0 {
-            let span = min(income, b.upTo - lower)
-            tax += span * b.rate
-            income -= span
-            marginal = b.rate
-            lower = b.upTo
-        }
-        return (tax, marginal)
-    }
-
     static func compute(profile p: Profile, year: PayYear, yos: Int) -> PayBreakdown? {
         guard let fullBasic = year.basicPay(p.grade, yos: yos, e1UnderFour: p.e1UnderFourMonths) else { return nil }
         // Guard/Reserve: each drill period pays 1/30 of monthly basic pay; no BAS/BAH while drilling.
@@ -73,22 +59,32 @@ enum PayCalculator {
         }
 
         let taxableMonthly = basic + specialTaxable
-        let fedTaxable = (taxableMonthly - trad) * 12
-        let (fedAnnual, marginal) = federalTax(annualTaxable: fedTaxable, status: p.filingStatus, params: year.tax)
-
-        let ss = min(taxableMonthly * 12, year.tax.socialSecurityWageBase) * 0.062 / 12
-        let medicare = taxableMonthly * 0.0145
-        let stateRate = p.stateTaxPct / 100
-        let state = (taxableMonthly - trad) * stateRate
+        var fedMonthly = 0.0, ss = 0.0, medicare = 0.0, state = 0.0, local = 0.0, marginal = 0.0, stateRate = 0.0
+        if p.includeTaxes {
+            let wages = (taxableMonthly - trad) * 12
+            let fed = FederalWithholding.annual(wages: wages, profile: p, year: year.year)
+            fedMonthly = fed.withholding / 12
+            marginal = fed.marginal
+            ss = min(taxableMonthly * 12, year.tax.socialSecurityWageBase) * 0.062 / 12
+            let grossAnnual = taxableMonthly * 12
+            medicare = (grossAnnual * 0.0145 + max(0, grossAnnual - 200_000) * 0.009) / 12
+            // Pennsylvania doesn't exclude TSP/401(k) deferrals from state wages.
+            let stateWages = p.stateCode == "PA" ? grossAnnual : wages
+            let st = StateIncomeTax.annual(stateWages: stateWages, basicAnnual: basic * 12,
+                                           federalTax: fed.withholding, profile: p)
+            state = st.annual / 12
+            stateRate = st.marginal
+            local = wages * p.localTaxPct / 100 / 12
+        }
         let other = p.otherDeductions.reduce(0) { $0 + $1.amount }
 
         return PayBreakdown(
             year: year.year, yos: yos,
             basic: basic, bas: bas, bah: drilling ? 0 : p.bah(year: year.year),
             specialTaxable: specialTaxable, specialTaxFree: specialTaxFree,
-            federal: fedAnnual / 12, socialSecurity: ss, medicare: medicare, state: state,
+            federal: fedMonthly, socialSecurity: ss, medicare: medicare, state: state + local,
             tspTraditional: trad, tspRoth: roth, sgli: p.sgliMonthly, other: other,
-            marginalRate: marginal, stateRate: stateRate)
+            marginalRate: marginal, stateRate: stateRate, local: local)
     }
 }
 
@@ -102,7 +98,7 @@ final class AppStore {
         if UserDefaults.standard.bool(forKey: "demoProfile") {
             var p = Profile()
             p.grade = .o4; p.yearsOfService = 15; p.zip = "22079"; p.hasDependents = true
-            p.tspTraditionalPct = 5; p.tspRothPct = 5; p.tspBalance = 85_000; p.stateTaxPct = 5.75
+            p.tspTraditionalPct = 5; p.tspRothPct = 5; p.tspBalance = 85_000; p.stateCode = "VA"; p.w4Children = 2
             profile = p
             return
         }
