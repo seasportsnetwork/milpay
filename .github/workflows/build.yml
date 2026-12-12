@@ -22,7 +22,19 @@ jobs:
         run: echo "VERSION=1.0.${{ github.run_number }}" >> "$GITHUB_ENV"
 
       - name: Build unsigned IPA
-        run: ./build_ipa.sh
+        run: |
+          set -o pipefail
+          ./build_ipa.sh 2>&1 | tee build.log || {
+            grep -E "(error|fatal error):" build.log | sort -u | head -40 | while IFS= read -r line; do
+              if [[ "$line" =~ ^(/[^:]+):([0-9]+):([0-9]+):\ (fatal\ )?error:\ (.*)$ ]]; then
+                f="${BASH_REMATCH[1]#$GITHUB_WORKSPACE/}"
+                echo "::error file=$f,line=${BASH_REMATCH[2]},col=${BASH_REMATCH[3]}::${BASH_REMATCH[5]}"
+              else
+                echo "::error::${line:0:900}"
+              fi
+            done
+            exit 1
+          }
 
       - name: Make SideStore / AltStore source
         run: |
