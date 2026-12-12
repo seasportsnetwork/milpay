@@ -86,8 +86,7 @@ struct CompareView: View {
                 }
                 .padding(.horizontal)
                 .padding(.bottom, 24)
-                .animation(.snappy, value: store.profile)
-                .animation(.snappy, value: mode)
+                .animation(.snappy, value: moveZIP)
             }
             .navigationTitle("Compare")
             .navigationBarTitleDisplayMode(.inline)
@@ -100,7 +99,7 @@ struct CompareView: View {
             ForEach(Mode.allCases) { m in
                 let on = m == mode
                 Button {
-                    withAnimation(.snappy) { mode = m }
+                    mode = m
                 } label: {
                     VStack(spacing: 4) {
                         Image(systemName: m.icon).font(.headline)
@@ -208,6 +207,13 @@ struct CompareView: View {
                                   value: moveZIP.isEmpty ? "Search city, base or ZIP" : (areaName(moveZIP) ?? moveZIP), accent: true)
                     }
                     .buttonStyle(.plain)
+                    if !moveZIP.isEmpty {
+                        Button { moveZIP = "" } label: {
+                            Image(systemName: "xmark.circle.fill").font(.title2).foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear new station")
+                    }
                     Button { moveDependents = !deps } label: {
                         ChipLabel(icon: deps ? "person.2.fill" : "person.fill", caption: "Dependents", value: deps ? "With" : "None")
                     }

@@ -291,10 +291,10 @@ struct ZIPSheet: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: Bool
     @State private var query = ""
+    @State private var results: [PlacesIndex.Place] = []
 
     var body: some View {
         let isZIP = !query.isEmpty && query.allSatisfy(\.isNumber)
-        let results = isZIP ? [] : PlacesIndex.shared.search(query)
 
         NavigationStack {
             List {
@@ -352,16 +352,40 @@ struct ZIPSheet: View {
                     Text("No matches. Try a ZIP code instead.").foregroundStyle(.secondary)
                 }
 
-                if !zip.isEmpty, let db = BAHDatabase.shared, let m = db.mhaIndex(forZIP: zip) {
+                if !zip.isEmpty {
                     Section("Current") {
-                        row(icon: "checkmark.circle.fill", title: zip, subtitle: db.name(m), tint: .positive)
+                        HStack {
+                            row(icon: "checkmark.circle.fill", title: zip,
+                                subtitle: BAHDatabase.shared?.mhaIndex(forZIP: zip).map { BAHDatabase.shared!.name($0) } ?? "", tint: .positive)
+                            Spacer()
+                            Button(role: .destructive) { zip = ""; dismiss() } label: {
+                                Label("Clear", systemImage: "xmark.circle.fill").labelStyle(.titleAndIcon).font(.subheadline.weight(.semibold))
+                            }
+                            .buttonStyle(.borderless)
+                        }
                     }
                 }
             }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    if !zip.isEmpty {
+                        Button("Clear", role: .destructive) { zip = ""; dismiss() }
+                    }
+                }
+            }
             .onAppear { focused = true }
+            .task(id: query) {
+                // Debounce and search off the main thread so typing stays smooth.
+                let q = query
+                guard !q.isEmpty, !q.allSatisfy(\.isNumber) else { results = []; return }
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled else { return }
+                let found = await Task.detached(priority: .userInitiated) { PlacesIndex.shared.search(q) }.value
+                if !Task.isCancelled { results = found }
+            }
         }
         .presentationDetents([.large])
     }

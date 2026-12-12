@@ -116,8 +116,15 @@ final class AppStore {
         }
     }
 
+    @ObservationIgnored private var yearsCache: (key: String, value: [PayYear])?
+
+    /// Pay years (cached — rebuilding the 2027 projection on every view update was wasted work).
     var years: [PayYear] {
-        PayYears.all(junior: profile.projectedJuniorRaisePct, senior: profile.projectedSeniorRaisePct)
+        let key = "\(profile.projectedJuniorRaisePct)|\(profile.projectedSeniorRaisePct)"
+        if let c = yearsCache, c.key == key { return c.value }
+        let v = PayYears.all(junior: profile.projectedJuniorRaisePct, senior: profile.projectedSeniorRaisePct)
+        yearsCache = (key, v)
+        return v
     }
 
     func year(_ y: Int) -> PayYear {
