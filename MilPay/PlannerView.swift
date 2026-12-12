@@ -137,7 +137,7 @@ private struct CareerSection: View {
                     }
                 }
                 .chartXAxisLabel("Years of service")
-                .chartYAxis { AxisMarks(format: .currency(code: "USD").notation(.compactName)) }
+                .chartYAxis { AxisMarks { v in AxisGridLine(); AxisValueLabel { if let d = v.as(Double.self) { Text(d.compactUSD) } } } }
                 .frame(height: 220)
                 HStack(spacing: 14) {
                     legend(Color.brand.opacity(0.35), "Basic pay")
@@ -280,7 +280,7 @@ private struct RetirementSection: View {
                     }
                 }
                 .chartForegroundStyleScale(["Pension": Color.brand, "TSP at retirement": Color.green])
-                .chartYAxis { AxisMarks(format: .currency(code: "USD").notation(.compactName)) }
+                .chartYAxis { AxisMarks { v in AxisGridLine(); AxisValueLabel { if let d = v.as(Double.self) { Text(d.compactUSD) } } } }
                 .frame(height: 220)
                 let diff = result.brs.total - result.legacy.total
                 Text(diff >= 0
@@ -378,7 +378,7 @@ private struct TSPSection: View {
                 }
                 .chartForegroundStyleScale(["Your contributions": Color.brandLight, "With BRS match": Color.green])
                 .chartXAxisLabel("Age")
-                .chartYAxis { AxisMarks(format: .currency(code: "USD").notation(.compactName)) }
+                .chartYAxis { AxisMarks { v in AxisGridLine(); AxisValueLabel { if let d = v.as(Double.self) { Text(d.compactUSD) } } } }
                 .frame(height: 230)
                 if isBRS, let last = rows.last {
                     Text("Government contributions add \((last.tspWithGov - last.tspMemberOnly).usd0) by retirement.")

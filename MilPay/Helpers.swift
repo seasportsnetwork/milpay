@@ -6,6 +6,11 @@ extension Double {
     var signedUSD: String { (self >= 0 ? "+" : "−") + abs(self).usd }
     var signedUSD0: String { (self >= 0 ? "+" : "−") + abs(self).usd0 }
     var pctString: String { formatted(.percent.precision(.fractionLength(1))) }
+    var compactUSD: String {
+        let a = abs(self)
+        let (v, suffix): (Double, String) = a >= 1_000_000 ? (a / 1_000_000, "M") : (a >= 1_000 ? (a / 1_000, "K") : (a, ""))
+        return (self < 0 ? "-" : "") + "$" + v.formatted(.number.precision(.fractionLength(0...1))) + suffix
+    }
     var signedPct: String { (self >= 0 ? "+" : "−") + abs(self).pctString }
 }
 
