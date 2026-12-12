@@ -8,7 +8,7 @@ struct PlannerView: View {
     }
 
     @Environment(AppStore.self) private var store
-    @State private var mode: Mode = .career
+    @State private var mode: Mode = Mode(rawValue: UserDefaults.standard.string(forKey: "uiTestPlanner") ?? "") ?? .career
 
     var body: some View {
         let rows = Planner.career(store.profile)
@@ -137,6 +137,7 @@ private struct CareerSection: View {
                     }
                 }
                 .chartXAxisLabel("Years of service")
+                .chartXScale(domain: (rows.first?.yos ?? 0)...max((rows.last?.yos ?? 1), (rows.first?.yos ?? 0) + 1))
                 .chartYAxis { AxisMarks { v in AxisGridLine(); AxisValueLabel { if let d = v.as(Double.self) { Text(d.compactUSD) } } } }
                 .frame(height: 220)
                 HStack(spacing: 14) {
@@ -378,6 +379,7 @@ private struct TSPSection: View {
                 }
                 .chartForegroundStyleScale(["Your contributions": Color.brandLight, "With BRS match": Color.green])
                 .chartXAxisLabel("Age")
+                .chartXScale(domain: (rows.first?.age ?? 0)...max((rows.last?.age ?? 1), (rows.first?.age ?? 0) + 1))
                 .chartYAxis { AxisMarks { v in AxisGridLine(); AxisValueLabel { if let d = v.as(Double.self) { Text(d.compactUSD) } } } }
                 .frame(height: 230)
                 if isBRS, let last = rows.last {

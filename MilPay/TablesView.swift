@@ -25,7 +25,7 @@ struct TablesView: View {
                         }
                     }
                     if prior != nil {
-                        Toggle("Show change vs \(year - 1)", isOn: $showDelta)
+                        Toggle("Show change vs \(String(year - 1))", isOn: $showDelta)
                     }
                 } footer: {
                     Text(current.effectiveNote)

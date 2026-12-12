@@ -110,6 +110,11 @@ jobs:
               xcrun simctl io "$UDID" screenshot "shots/tab$t-$scheme.png"
             done
           done
+          for m in Retirement TSP; do
+            xcrun simctl launch --terminate-running-process "$UDID" com.derek.milpay -uiTestTab 2 -uiTestPlanner $m -demoProfile YES
+            sleep 6
+            xcrun simctl io "$UDID" screenshot "shots/planner-$m.png"
+          done
       - name: Publish screenshots branch
         run: |
           cd shots
