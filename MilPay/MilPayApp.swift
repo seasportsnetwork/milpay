@@ -20,9 +20,9 @@ struct ContentView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            PayView()
+            CalculatorView()
                 .tag(0)
-                .tabItem { Label("My Pay", systemImage: "dollarsign.circle.fill") }
+                .tabItem { Label("Calculator", systemImage: "dollarsign.circle.fill") }
             CompareView()
                 .tag(1)
                 .tabItem { Label("Compare", systemImage: "chart.bar.xaxis") }
@@ -31,10 +31,7 @@ struct ContentView: View {
                 .tabItem { Label("Planner", systemImage: "chart.line.uptrend.xyaxis") }
             TablesView()
                 .tag(3)
-                .tabItem { Label("Pay Tables", systemImage: "tablecells") }
-            ProfileView()
-                .tag(4)
-                .tabItem { Label("Profile", systemImage: "person.crop.circle") }
+                .tabItem { Label("Pay Charts", systemImage: "tablecells") }
         }
         .onChange(of: store.profile) { store.save() }
     }

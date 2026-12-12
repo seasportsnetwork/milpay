@@ -2,111 +2,29 @@ import SwiftUI
 
 struct ProfileView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         @Bindable var store = store
 
         NavigationStack {
             Form {
-                Section("Service") {
-                    Picker("Branch", selection: $store.profile.branch) {
-                        ForEach(Branch.allCases) { b in
-                            Label(b.rawValue, systemImage: b.symbol).tag(b)
-                        }
-                    }
-                    Picker("Pay grade", selection: $store.profile.grade) {
-                        ForEach(GradeCategory.allCases) { cat in
-                            Section(cat.rawValue) {
-                                ForEach(Grade.allCases.filter { $0.category == cat }) { g in
-                                    Text("\(g.rawValue) · \(store.profile.branch.title(g))").tag(g)
-                                }
-                            }
-                        }
-                    }
-                    .pickerStyle(.navigationLink)
+                Section {
                     Toggle("Use Pay Entry Base Date", isOn: $store.profile.usePEBD)
                     if store.profile.usePEBD {
                         DatePicker("PEBD", selection: $store.profile.pebd, in: ...Date.now, displayedComponents: .date)
                         LabeledContent("Years of service", value: "\(store.profile.yos())")
-                    } else {
-                        Stepper("Years of service: \(store.profile.yearsOfService)",
-                                value: $store.profile.yearsOfService, in: 0...40)
                     }
                     if store.profile.grade == .e1 {
-                        Toggle("Under 4 months of service", isOn: $store.profile.e1UnderFourMonths)
-                    }
-                }
-
-                Section {
-                    Toggle("Look up BAH by ZIP", isOn: $store.profile.bahAuto)
-                    if store.profile.bahAuto {
-                        LabeledContent("Duty station ZIP") {
-                            TextField("e.g. 22060", text: $store.profile.zip)
-                                .keyboardType(.numberPad)
-                                .multilineTextAlignment(.trailing)
-                                .onChange(of: store.profile.zip) { _, new in
-                                    let digits = String(new.filter(\.isNumber).prefix(5))
-                                    if digits != new { store.profile.zip = digits }
-                                }
-                        }
-                        Toggle("With dependents", isOn: $store.profile.hasDependents)
-                        if let db = BAHDatabase.shared, let m = store.profile.mhaIndex {
-                            LabeledContent("Housing area", value: "\(db.name(m)) (\(db.code(m)))")
-                            LabeledContent("\(min(store.profile.payYear, db.latestYear).formatted(.number.grouping(.never))) BAH",
-                                           value: store.profile.bah(year: store.profile.payYear).usd0)
-                        } else if store.profile.zip.count == 5 {
-                            Text("ZIP not found in the DTMO table — try the ZIP of your duty station.")
-                                .font(.caption).foregroundStyle(.orange)
-                        }
-                    } else {
-                        currencyField("BAH (monthly)", value: $store.profile.bahMonthly)
-                    }
-                    Toggle("Receives BAS", isOn: $store.profile.receivesBAS)
-                } header: {
-                    Text("Allowances")
-                } footer: {
-                    Text("BAH tables for 2023–2026 (all 338 housing areas) are built in and work offline. Use the duty station ZIP, not your home ZIP.")
-                }
-
-                Section {
-                    ForEach($store.profile.specialPays) { $item in
-                        NavigationLink {
-                            LineItemEditor(item: $item, showsTaxable: true)
-                        } label: {
-                            lineLabel(item)
-                        }
-                    }
-                    .onDelete { store.profile.specialPays.remove(atOffsets: $0) }
-                    Menu {
-                        ForEach(SpecialPayPreset.all, id: \.name) { preset in
-                            Button(preset.name) {
-                                store.profile.specialPays.append(LineItem(name: preset.name, amount: preset.amount, taxable: preset.taxable))
-                            }
-                        }
-                        Divider()
-                        Button("Custom…") {
-                            store.profile.specialPays.append(LineItem(name: "Special pay", amount: 0))
-                        }
-                    } label: {
-                        Label("Add special or incentive pay", systemImage: "plus.circle.fill")
+                        Toggle("E-1 under 4 months", isOn: $store.profile.e1UnderFourMonths)
                     }
                 } header: {
-                    Text("Special & incentive pays")
+                    Text("Service")
                 } footer: {
-                    Text("Preset amounts are common rates — check your LES and edit as needed.")
-                }
-
-                Section("Taxes") {
-                    Picker("Filing status", selection: $store.profile.filingStatus) {
-                        ForEach(FilingStatus.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    percentStepper("State income tax", value: $store.profile.stateTaxPct, range: 0...13, step: 0.25)
+                    Text("With a PEBD, years of service update automatically and the planner shows your next longevity raise.")
                 }
 
                 Section {
-                    percentStepper("TSP Traditional", value: $store.profile.tspTraditionalPct, range: 0...100, step: 1)
-                    percentStepper("TSP Roth", value: $store.profile.tspRothPct, range: 0...100, step: 1)
-                    currencyField("SGLI (monthly)", value: $store.profile.sgliMonthly)
                     ForEach($store.profile.otherDeductions) { $item in
                         NavigationLink {
                             LineItemEditor(item: $item, showsTaxable: false)
@@ -121,9 +39,9 @@ struct ProfileView: View {
                         Label("Add deduction or allotment", systemImage: "plus.circle.fill")
                     }
                 } header: {
-                    Text("Deductions")
+                    Text("Other deductions & allotments")
                 } footer: {
-                    Text("TSP is a percent of basic pay and is held to the IRS elective limit. SGLI at $500,000 coverage is about $26/mo including TSGLI.")
+                    Text("TSP, SGLI and taxes are set in the calculator's Taxes section.")
                 }
 
                 Section {
@@ -146,7 +64,9 @@ struct ProfileView: View {
                     NavigationLink("Data sources & notes") { AboutView() }
                 }
             }
-            .navigationTitle("Profile")
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
     }
 

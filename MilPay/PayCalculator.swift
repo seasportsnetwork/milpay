@@ -54,9 +54,12 @@ enum PayCalculator {
     }
 
     static func compute(profile p: Profile, year: PayYear, yos: Int) -> PayBreakdown? {
-        guard let basic = year.basicPay(p.grade, yos: yos, e1UnderFour: p.e1UnderFourMonths) else { return nil }
+        guard let fullBasic = year.basicPay(p.grade, yos: yos, e1UnderFour: p.e1UnderFourMonths) else { return nil }
+        // Guard/Reserve: each drill period pays 1/30 of monthly basic pay; no BAS/BAH while drilling.
+        let basic = p.status.isDrilling ? fullBasic / 30 * Double(p.drillsPerMonth) : fullBasic
+        let drilling = p.status.isDrilling
 
-        let bas = p.receivesBAS ? year.bas(for: p.grade) : 0
+        let bas = (p.receivesBAS && !drilling) ? year.bas(for: p.grade) : 0
         let specialTaxable = p.specialPays.filter(\.taxable).reduce(0) { $0 + $1.amount }
         let specialTaxFree = p.specialPays.filter { !$0.taxable }.reduce(0) { $0 + $1.amount }
 
@@ -81,7 +84,7 @@ enum PayCalculator {
 
         return PayBreakdown(
             year: year.year, yos: yos,
-            basic: basic, bas: bas, bah: p.bah(year: year.year),
+            basic: basic, bas: bas, bah: drilling ? 0 : p.bah(year: year.year),
             specialTaxable: specialTaxable, specialTaxFree: specialTaxFree,
             federal: fedAnnual / 12, socialSecurity: ss, medicare: medicare, state: state,
             tspTraditional: trad, tspRoth: roth, sgli: p.sgliMonthly, other: other,

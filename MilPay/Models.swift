@@ -55,6 +55,12 @@ enum RetirementSystem: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum DutyStatus: String, Codable, CaseIterable, Identifiable {
+    case active = "Active Duty", guardsman = "National Guard", reserve = "Reserve"
+    var id: String { rawValue }
+    var isDrilling: Bool { self != .active }
+}
+
 enum Appearance: String, Codable, CaseIterable, Identifiable {
     case system = "System", dark = "Dark", light = "Light"
     var id: String { rawValue }
@@ -68,6 +74,8 @@ struct Promotion: Codable, Identifiable, Equatable, Hashable {
 
 struct Profile: Codable, Equatable {
     var branch: Branch = .airForce
+    var status: DutyStatus = .active
+    var drillsPerMonth: Int = 4
     var grade: Grade = .o4
     var yearsOfService: Int = 12
     var usePEBD: Bool = false
@@ -118,6 +126,7 @@ struct Profile: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = Profile()
         func v<T: Decodable>(_ k: CodingKeys, _ def: T) -> T { (try? c.decodeIfPresent(T.self, forKey: k)) ?? def }
+        status = v(.status, d.status); drillsPerMonth = v(.drillsPerMonth, d.drillsPerMonth)
         branch = v(.branch, d.branch); grade = v(.grade, d.grade); yearsOfService = v(.yearsOfService, d.yearsOfService)
         usePEBD = v(.usePEBD, d.usePEBD); pebd = v(.pebd, d.pebd); e1UnderFourMonths = v(.e1UnderFourMonths, d.e1UnderFourMonths)
         bahAuto = v(.bahAuto, d.bahAuto); zip = v(.zip, d.zip); hasDependents = v(.hasDependents, d.hasDependents)

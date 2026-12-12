@@ -102,13 +102,18 @@ jobs:
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" build/Debug-iphonesimulator/MilPay.app
           mkdir -p shots
-          for t in 0 1 2 3 4; do
+          for t in 0 1 2 3; do
             for scheme in light dark; do
               xcrun simctl ui "$UDID" appearance $scheme
               xcrun simctl launch --terminate-running-process "$UDID" com.derek.milpay -uiTestTab $t -demoProfile YES
               sleep 6
               xcrun simctl io "$UDID" screenshot "shots/tab$t-$scheme.png"
             done
+          done
+          for pane in "Basic Pay" Allowances Taxes; do
+            xcrun simctl launch --terminate-running-process "$UDID" com.derek.milpay -uiTestTab 0 -uiTestPane "$pane" -demoProfile YES
+            sleep 6
+            xcrun simctl io "$UDID" screenshot "shots/calc-${pane// /}.png"
           done
           for m in Retirement TSP; do
             xcrun simctl launch --terminate-running-process "$UDID" com.derek.milpay -uiTestTab 2 -uiTestPlanner $m -demoProfile YES
