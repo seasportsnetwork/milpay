@@ -34,5 +34,12 @@ struct ContentView: View {
                 .tabItem { Label("Pay Charts", systemImage: "tablecells") }
         }
         .onChange(of: store.profile) { store.save() }
+        .task {
+            // Warm up the bundled BAH and place-search data off the main thread so first taps stay responsive.
+            await Task.detached(priority: .userInitiated) {
+                _ = BAHDatabase.shared
+                _ = PlacesIndex.shared
+            }.value
+        }
     }
 }

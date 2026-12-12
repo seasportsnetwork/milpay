@@ -101,7 +101,6 @@ struct CompareView: View {
                 let on = m == mode
                 Button {
                     withAnimation(.snappy) { mode = m }
-                    if m == .move && moveZIP.isEmpty { showMoveZIP = true }
                 } label: {
                     VStack(spacing: 4) {
                         Image(systemName: m.icon).font(.headline)
