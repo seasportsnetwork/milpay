@@ -120,11 +120,11 @@ struct CompareView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     modePicker
-                    hero(a, b)
+                    if !UserDefaults.standard.bool(forKey: "perfNoHero") { hero(a, b) }
                     controls
                     if let x = a.breakdown, let y = b.breakdown {
-                        table(x, y, a.title, b.title)
-                        chart(x, y, a.title, b.title)
+                        if !UserDefaults.standard.bool(forKey: "perfNoTable") { table(x, y, a.title, b.title) }
+                        if !UserDefaults.standard.bool(forKey: "perfNoChart") { chart(x, y, a.title, b.title) }
                     }
                 }
                 .padding(.horizontal)
