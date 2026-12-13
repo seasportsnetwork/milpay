@@ -19,22 +19,27 @@ struct CompareView: View {
     @State private var moveDependents: Bool? = nil
     @State private var showMoveZIP = false
     @State private var overseas = false
-    @State private var overseasPlace = ""
+    @State private var overseasLoc: OverseasCOLA.Location? = nil
+    @State private var showOverseas = false
     @State private var oha: Double = 0
-    @State private var cola: Double = 0
+    @State private var colaOverride: Double? = nil
 
-    static let overseasInstallations: [(region: String, places: [String])] = [
-        ("Germany", ["Ramstein AB / Kaiserslautern", "Spangdahlem AB", "USAG Wiesbaden", "USAG Stuttgart", "USAG Bavaria (Grafenwöhr/Vilseck)", "USAG Ansbach"]),
-        ("United Kingdom", ["RAF Lakenheath / Mildenhall", "RAF Alconbury / Croughton"]),
-        ("Italy", ["Aviano AB", "NSA Naples", "NAS Sigonella", "USAG Vicenza"]),
-        ("Spain & Portugal", ["NAVSTA Rota", "Lajes Field (Azores)"]),
-        ("Belgium / Netherlands / Turkey", ["Chièvres / SHAPE", "JFC Brunssum", "Incirlik AB"]),
-        ("Japan", ["Kadena AB (Okinawa)", "Camp Foster / Okinawa USMC", "Yokota AB", "Misawa AB", "Yokosuka", "Sasebo", "MCAS Iwakuni", "Camp Zama"]),
-        ("Korea", ["Osan AB", "Kunsan AB", "Camp Humphreys"]),
-        ("Pacific", ["Andersen AFB (Guam)", "Naval Base Guam"]),
-        ("Middle East & Africa", ["NSA Bahrain", "Al Udeid AB (Qatar)", "Camp Arifjan (Kuwait)", "Camp Lemonnier (Djibouti)"]),
-        ("Other", ["Pituffik SB (Greenland)", "Other overseas location"]),
-    ]
+    private var colaDependents: Int {
+        let p = store.profile
+        let deps = moveDependents ?? p.hasDependents
+        guard deps else { return 0 }
+        return max(1, p.w4Children + p.w4OtherDependents + (p.filingStatus == .married ? 1 : 0))
+    }
+
+    /// Estimated monthly overseas COLA for the chosen location at your grade and years.
+    private var colaEstimate: Double {
+        guard let loc = overseasLoc else { return 0 }
+        let p = store.profile
+        let basic = store.year(p.payYear).basicPay(p.grade, yos: p.yos()) ?? 0
+        return OverseasCOLA.shared.monthlyCOLA(index: loc.index, annualPay: basic * 12, dependents: colaDependents)
+    }
+
+    private var cola: Double { colaOverride ?? colaEstimate }
 
     // MARK: Scenarios
 
@@ -76,10 +81,10 @@ struct CompareView: View {
                 q.bahMonthly = oha
                 q.stationedInStateOverride = false
                 if cola > 0 { q.specialPays.append(LineItem(name: "Overseas COLA", amount: cola, taxable: false)) }
-                let there = overseasPlace.isEmpty ? "Pick a location" : overseasPlace
+                let there = overseasLoc?.title ?? "Pick a location"
                 return [Scenario(title: "Here", subtitle: here, breakdown: PayCalculator.compute(profile: p, year: y, yos: yos)),
                         Scenario(title: "Overseas", subtitle: there,
-                                 breakdown: overseasPlace.isEmpty ? nil : PayCalculator.compute(profile: q, year: y, yos: yos))]
+                                 breakdown: overseasLoc == nil ? nil : PayCalculator.compute(profile: q, year: y, yos: yos))]
             }
             q.zip = moveZIP
             q.bahAuto = true
@@ -119,6 +124,7 @@ struct CompareView: View {
             }
             .navigationTitle("Compare")
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $showOverseas) { OverseasPicker(selection: Binding(get: { overseasLoc }, set: { overseasLoc = $0; colaOverride = nil })) }
             .sheet(isPresented: $showMoveZIP) { ZIPSheet(zip: $moveZIP, title: "New duty station") }
         }
     }
@@ -141,7 +147,7 @@ struct CompareView: View {
                                 in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableStyle())
             }
         }
     }
@@ -169,7 +175,7 @@ struct CompareView: View {
                              tint: deltaTint(y.gross - x.gross))
                 }
             } else {
-                Text(mode == .move ? (overseas ? "Choose an overseas station below and enter its OHA and COLA." : "Tap \"New station\" to search a city, base or ZIP.") : "One of these isn't on the pay table at those years of service.")
+                Text(mode == .move ? (overseas ? "Choose an overseas station below — COLA fills in automatically; add your OHA." : "Tap \"New station\" to search a city, base or ZIP.") : "One of these isn't on the pay table at those years of service.")
                     .font(.subheadline).opacity(0.85)
             }
         }
@@ -243,7 +249,7 @@ struct CompareView: View {
                             ChipLabel(icon: "mappin.and.ellipse", caption: "New station",
                                       value: moveZIP.isEmpty ? "Search city, base or ZIP" : (areaName(moveZIP) ?? moveZIP), accent: true)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableStyle())
                         if !moveZIP.isEmpty {
                             Button { moveZIP = "" } label: {
                                 Image(systemName: "xmark.circle.fill").font(.title2).foregroundStyle(.secondary)
@@ -265,26 +271,19 @@ struct CompareView: View {
         Button { moveDependents = !deps } label: {
             ChipLabel(icon: deps ? "person.2.fill" : "person.fill", caption: "Dependents", value: deps ? "With" : "None")
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableStyle())
     }
 
     @ViewBuilder
     private func overseasControls(deps: Bool) -> some View {
         HStack(spacing: 8) {
-            Menu {
-                ForEach(Self.overseasInstallations, id: \.region) { group in
-                    Section(group.region) {
-                        ForEach(group.places, id: \.self) { place in
-                            Button(place) { overseasPlace = place }
-                        }
-                    }
-                }
-            } label: {
+            Button { showOverseas = true } label: {
                 ChipLabel(icon: "globe.europe.africa.fill", caption: "Overseas station",
-                          value: overseasPlace.isEmpty ? "Choose location" : overseasPlace, accent: true)
+                          value: overseasLoc?.title ?? "Choose location", accent: true)
             }
-            if !overseasPlace.isEmpty {
-                Button { overseasPlace = ""; oha = 0; cola = 0 } label: {
+            .buttonStyle(PressableStyle())
+            if overseasLoc != nil {
+                Button { overseasLoc = nil; oha = 0; colaOverride = nil } label: {
                     Image(systemName: "xmark.circle.fill").font(.title2).foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
@@ -294,24 +293,38 @@ struct CompareView: View {
         }
         dependentsChip(deps)
         Card {
-            LabeledContent("OHA (rent + utilities) / mo") {
+            HStack {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Overseas COLA / mo")
+                    if let loc = overseasLoc {
+                        Text(colaOverride == nil ? "Auto · index \(Int(loc.index)) · \(colaDependents) dependents" : "Entered by you")
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                TextField("COLA", value: Binding(get: { cola }, set: { colaOverride = $0 }), format: .currency(code: "USD"))
+                    .keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(maxWidth: 120)
+                    .font(.headline)
+            }
+            if colaOverride != nil {
+                Button("Use automatic estimate") { colaOverride = nil }.font(.caption.weight(.semibold))
+            }
+            Divider()
+            HStack {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("OHA (rent + utilities) / mo")
+                    Text("Enter from the DTMO OHA calculator").font(.caption2).foregroundStyle(.secondary)
+                }
+                Spacer()
                 TextField("OHA", value: $oha, format: .currency(code: "USD"))
                     .keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(maxWidth: 120)
+                    .font(.headline)
             }
-            LabeledContent("Overseas COLA / mo") {
-                TextField("COLA", value: $cola, format: .currency(code: "USD"))
-                    .keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(maxWidth: 120)
-            }
-            HStack(spacing: 12) {
-                Link(destination: URL(string: "https://www.travel.dod.mil/Allowances/Overseas-Housing-Allowance/")!) {
-                    Label("OHA calculator", systemImage: "safari")
-                }
-                Link(destination: URL(string: "https://www.travel.dod.mil/Allowances/Overseas-Cost-of-Living-Allowance/")!) {
-                    Label("COLA calculator", systemImage: "safari")
-                }
+            Link(destination: URL(string: "https://www.travel.dod.mil/Allowances/Overseas-Housing-Allowance/")!) {
+                Label("Open DTMO OHA calculator", systemImage: "safari")
             }
             .font(.subheadline.weight(.semibold))
-            Text("Overseas you get OHA instead of BAH, plus a COLA that depends on the location, grade, years and family size. DoD only publishes these through its online calculators, so look yours up and enter them here. Both are tax-free, and states that exempt pay while stationed outside the state stop taxing you.")
+            Text("COLA is estimated from DoD's overseas COLA index for the location and DoD's spendable-income table — check it against your orders or the DTMO COLA calculator. OHA depends on your actual rent (up to a ceiling) plus a utility allowance, so it has to be entered. Both are tax-free.")
                 .font(.caption2).foregroundStyle(.secondary)
         }
         Text("Add Hardship Duty Pay, Family Separation Allowance or other location pays on the Calculator's Overview tab if they apply.")

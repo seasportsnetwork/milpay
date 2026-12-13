@@ -53,10 +53,10 @@ struct CalculatorView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     if let b {
-                        ShareLink(item: shareImage(b, year: year),
+                        ShareLink(item: PayShareItem(b: b, year: year, profile: store.profile),
                                   subject: Text("Military pay"),
                                   message: Text(shareText(b, year: year)),
-                                  preview: SharePreview("Pay breakdown", image: shareImage(b, year: year)))
+                                  preview: SharePreview("Pay breakdown", image: Image(systemName: "dollarsign.circle.fill")))
                     }
                 }
                 ToolbarItemGroup(placement: .keyboard) {
@@ -88,7 +88,7 @@ struct CalculatorView: View {
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(.white.opacity(0.18), in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableStyle())
             }
 
             if let b {
@@ -179,14 +179,14 @@ struct CalculatorView: View {
                             ChipLabel(icon: "mappin.and.ellipse", caption: mhaCaption,
                                       value: p.zip.isEmpty ? "Add ZIP" : p.zip, accent: p.zip.isEmpty)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableStyle())
                     }
 
                     Button { store.profile.hasDependents.toggle() } label: {
                         ChipLabel(icon: p.hasDependents ? "person.2.fill" : "person.fill",
                                   caption: "Dependents", value: p.hasDependents ? "With" : "None")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableStyle())
 
                     Menu {
                         Picker("Status", selection: $store.profile.status) {
@@ -560,13 +560,6 @@ struct CalculatorView: View {
     }
 
     // MARK: - Sharing
-
-    @MainActor
-    private func shareImage(_ b: PayBreakdown, year: PayYear) -> Image {
-        let r = ImageRenderer(content: ShareCard(b: b, year: year, profile: store.profile).frame(width: 390))
-        r.scale = 3
-        return r.uiImage.map { Image(uiImage: $0) } ?? Image(systemName: "dollarsign.circle")
-    }
 
     private func shareText(_ b: PayBreakdown, year: PayYear) -> String {
         let p = store.profile
