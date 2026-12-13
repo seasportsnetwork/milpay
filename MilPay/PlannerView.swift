@@ -3,19 +3,20 @@ import Charts
 
 struct PlannerView: View {
     enum Mode: String, CaseIterable, Identifiable {
-        case career = "Career", retirement = "Retirement", tsp = "TSP"
+        case career = "Career", retirement = "Retirement", tsp = "TSP", pcs = "PCS Move"
         var id: String { rawValue }
         var tab: String {
-            switch self { case .career: return "Earnings"; case .retirement: return "Pension"; case .tsp: return "TSP Savings" }
+            switch self { case .career: return "Earnings"; case .retirement: return "Pension"; case .tsp: return "TSP"; case .pcs: return "PCS Move" }
         }
         var icon: String {
-            switch self { case .career: return "chart.line.uptrend.xyaxis"; case .retirement: return "building.columns.fill"; case .tsp: return "banknote.fill" }
+            switch self { case .career: return "chart.line.uptrend.xyaxis"; case .retirement: return "building.columns.fill"; case .tsp: return "banknote.fill"; case .pcs: return "shippingbox.fill" }
         }
         var explainer: String {
             switch self {
             case .career: return "How much you'll earn from today until you leave, including promotions and yearly raises."
             case .retirement: return "Your monthly military pension if you serve 20+ years — Blended Retirement (BRS) vs. the old High-3 system."
             case .tsp: return "How big your Thrift Savings Plan (your 401k) could be when you get out, including the BRS government match."
+            case .pcs: return "How your pay changes if you move — stateside (BAH, state tax) or overseas (OHA, COLA)."
             }
         }
     }
@@ -37,20 +38,24 @@ struct PlannerView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    switch mode {
-                    case .career: careerHero(rows)
-                    case .retirement: retirementHero(ret)
-                    case .tsp: tspHero(rows, ret)
-                    }
-                    SectionLabel(text: "Adjust your plan")
-                    Group {
+                    if mode == .pcs {
+                        CompareView(modes: [.move], embedded: true)
+                    } else {
                         switch mode {
-                        case .career: careerBody(rows)
-                        case .retirement: retirementBody(ret)
-                        case .tsp: tspBody(rows, ret)
+                        case .career: careerHero(rows)
+                        case .retirement: retirementHero(ret)
+                        default: tspHero(rows, ret)
                         }
+                        SectionLabel(text: "Adjust your plan")
+                        Group {
+                            switch mode {
+                            case .career: careerBody(rows)
+                            case .retirement: retirementBody(ret)
+                            default: tspBody(rows, ret)
+                            }
+                        }
+                        .transition(.opacity)
                     }
-                    .transition(.opacity)
                     Text("Projection uses 2026 pay tables grown by your raise assumption. Estimates only.")
                         .font(.caption2).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)

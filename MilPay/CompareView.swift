@@ -12,7 +12,19 @@ struct CompareView: View {
     }
 
     @Environment(AppStore.self) private var store
-    @State private var mode: Mode = Mode(rawValue: UserDefaults.standard.string(forKey: "uiTestCompare") ?? "") ?? .years
+    /// Which comparisons this screen offers (Compare tab: years + promotion; Planner: PCS move).
+    let modes: [Mode]
+    /// Embedded inside another scrolling screen (no own navigation/scroll).
+    var embedded = false
+    @State private var mode: Mode
+    @State private var dataReady = false
+
+    init(modes: [Mode] = [.years, .promotion], embedded: Bool = false) {
+        self.modes = modes
+        self.embedded = embedded
+        let requested = Mode(rawValue: UserDefaults.standard.string(forKey: "uiTestCompare") ?? "")
+        _mode = State(initialValue: requested.flatMap { modes.contains($0) ? $0 : nil } ?? modes.first ?? .years)
+    }
     @State private var promoGrade: Grade? = nil
     @State private var promoYOS: Int? = nil
     @State private var moveZIP = UserDefaults.standard.string(forKey: "uiTestMoveZIP") ?? ""
@@ -114,42 +126,68 @@ struct CompareView: View {
     // MARK: Body
 
     var body: some View {
-        let s = scenarios()
-        let a = s[0], b = s[1]
-
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    modePicker
-                    hero(a, b)
-                    controls
-                    if let x = a.breakdown, let y = b.breakdown {
-                        table(x, y, a.title, b.title)
-                        chart(x, y, a.title, b.title)
-                    }
+        if embedded {
+            content
+        } else {
+            NavigationStack {
+                ScrollView {
+                    content
+                        .padding(.horizontal)
+                        .padding(.bottom, 24)
                 }
-                .padding(.horizontal)
-                .padding(.bottom, 24)
-                .animation(.snappy, value: moveZIP)
+                .navigationTitle("Compare")
+                .navigationBarTitleDisplayMode(.inline)
             }
-            .navigationTitle("Compare")
-            .navigationBarTitleDisplayMode(.inline)
-            .task {
-                if UserDefaults.standard.bool(forKey: "perfCompare") { await runPerf() }
-            }
-            .alert(editing == "OHA" ? "OHA per month" : "Overseas COLA per month",
-                   isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
-                TextField("Amount", text: $editText).keyboardType(.decimalPad)
-                Button("Save") {
-                    let v = Double(editText.filter { "0123456789.".contains($0) }) ?? 0
-                    if editing == "OHA" { ohaOverride = v } else { colaOverride = v }
-                    editing = nil
-                }
-                Button("Cancel", role: .cancel) { editing = nil }
-            }
-            .sheet(isPresented: $showOverseas) { OverseasPicker(selection: Binding(get: { overseasLoc }, set: { overseasLoc = $0; colaOverride = nil; ohaOverride = nil })) }
-            .sheet(isPresented: $showMoveZIP) { ZIPSheet(zip: $moveZIP, title: "New duty station") }
         }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        VStack(spacing: 16) {
+            if modes.count > 1 { modePicker }
+            if mode == .move && !dataReady {
+                VStack(spacing: 12) {
+                    ProgressView().controlSize(.large)
+                    Text("Loading housing and overseas rates…").font(.subheadline).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 220)
+                .background(.background.secondary, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .transition(.opacity)
+            } else {
+                let s = scenarios()
+                let a = s[0], b = s[1]
+                hero(a, b)
+                controls
+                if let x = a.breakdown, let y = b.breakdown {
+                    table(x, y, a.title, b.title)
+                    chart(x, y, a.title, b.title)
+                }
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: dataReady)
+        .task {
+            // Load the big lookup tables off the main thread, then show the screen.
+            await Task.detached(priority: .userInitiated) {
+                _ = BAHDatabase.shared
+                _ = PlacesIndex.shared
+                _ = OverseasCOLA.shared
+                _ = OverseasOHA.shared
+            }.value
+            dataReady = true
+            if UserDefaults.standard.bool(forKey: "perfCompare") { await runPerf() }
+        }
+        .alert(editing == "OHA" ? "OHA per month" : "Overseas COLA per month",
+               isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
+            TextField("Amount", text: $editText).keyboardType(.decimalPad)
+            Button("Save") {
+                let v = Double(editText.filter { "0123456789.".contains($0) }) ?? 0
+                if editing == "OHA" { ohaOverride = v } else { colaOverride = v }
+                editing = nil
+            }
+            Button("Cancel", role: .cancel) { editing = nil }
+        }
+        .sheet(isPresented: $showOverseas) { OverseasPicker(selection: Binding(get: { overseasLoc }, set: { overseasLoc = $0; colaOverride = nil; ohaOverride = nil })) }
+        .sheet(isPresented: $showMoveZIP) { ZIPSheet(zip: $moveZIP, title: "New duty station") }
     }
 
     /// Test-only: drives the screen and prints how long each change keeps the main thread busy.
@@ -162,8 +200,9 @@ struct CompareView: View {
             ("overseas-on", { overseas = true }), ("overseas-pick", { overseasLoc = first }),
             ("overseas-off", { overseas = false }), ("mode-years-2", { mode = .years }),
         ]
+        let usable = steps.filter { st in modes.count > 1 || !st.0.hasPrefix("mode") }
         for round in 0..<2 {
-            for (name, act) in steps {
+            for (name, act) in usable {
                 let t0 = CACurrentMediaTime()
                 act()
                 await withCheckedContinuation { c in DispatchQueue.main.async { c.resume() } }
@@ -177,7 +216,7 @@ struct CompareView: View {
 
     private var modePicker: some View {
         HStack(spacing: 8) {
-            ForEach(Mode.allCases) { m in
+            ForEach(modes) { m in
                 let on = m == mode
                 Button {
                     mode = m

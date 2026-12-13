@@ -115,7 +115,10 @@ jobs:
             sleep 6
             xcrun simctl io "$UDID" screenshot "shots/calc-${pane// /}.png"
           done
-          for c in Promotion "PCS Move"; do
+          xcrun simctl launch --terminate-running-process "$UDID" com.derek.milpay -uiTestTab 2 -uiTestPlanner "PCS Move" -uiTestMoveZIP 92135 -demoProfile YES
+          sleep 6
+          xcrun simctl io "$UDID" screenshot "shots/planner-PCS.png"
+          for c in Promotion; do
             xcrun simctl launch --terminate-running-process "$UDID" com.derek.milpay -uiTestTab 1 -uiTestCompare "$c" -uiTestMoveZIP 92135 -demoProfile YES
             sleep 6
             xcrun simctl io "$UDID" screenshot "shots/compare-${c// /}.png"
@@ -129,9 +132,9 @@ jobs:
         run: |
           UDID=$(xcrun simctl list devices booted -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for v in d.values() for x in v][0])")
           : > shots/perf.log
-          for variant in "" ""; do
+          for variant in ""; do
             echo "=== variant: ${variant:-full}" >> shots/perf.log
-            (xcrun simctl launch --console-pty --terminate-running-process "$UDID" com.derek.milpay -uiTestTab 1 -perfCompare YES -demoProfile YES $variant > perf.log 2>&1 &)
+            (xcrun simctl launch --console-pty --terminate-running-process "$UDID" com.derek.milpay -uiTestTab 2 -uiTestPlanner "PCS Move" -perfCompare YES -demoProfile YES $variant > perf.log 2>&1 &)
             sleep 22
             grep -a PERF perf.log >> shots/perf.log || true
           done
