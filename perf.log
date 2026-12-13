@@ -1,0 +1,12 @@
+=== variant: full
+PERF r0 zip-set 113ms
+PERF r0 zip-clear 21ms
+PERF r0 overseas-on 145ms
+PERF r0 overseas-pick 61ms
+PERF r0 overseas-off 26ms
+PERF r1 zip-set 50ms
+PERF r1 zip-clear 18ms
+PERF r1 overseas-on 49ms
+PERF r1 overseas-pick 0ms
+PERF r1 overseas-off 33ms
+PERF done
