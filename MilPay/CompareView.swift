@@ -1,6 +1,5 @@
 import SwiftUI
 import QuartzCore
-import Charts
 
 /// Side-by-side "what if" comparisons: another year, a promotion, or a PCS move.
 struct CompareView: View {
@@ -23,6 +22,8 @@ struct CompareView: View {
     @State private var overseasLoc: OverseasCOLA.Location? = nil
     @State private var showOverseas = false
     @State private var ohaOverride: Double? = nil
+    @State private var editing: String? = nil      // "COLA" or "OHA"
+    @State private var editText = ""
     @State private var colaOverride: Double? = nil
 
     private var colaDependents: Int {
@@ -120,11 +121,11 @@ struct CompareView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     modePicker
-                    if !UserDefaults.standard.bool(forKey: "perfNoHero") { hero(a, b) }
+                    hero(a, b)
                     controls
                     if let x = a.breakdown, let y = b.breakdown {
-                        if !UserDefaults.standard.bool(forKey: "perfNoTable") { table(x, y, a.title, b.title) }
-                        if !UserDefaults.standard.bool(forKey: "perfNoChart") { chart(x, y, a.title, b.title) }
+                        table(x, y, a.title, b.title)
+                        chart(x, y, a.title, b.title)
                     }
                 }
                 .padding(.horizontal)
@@ -135,6 +136,16 @@ struct CompareView: View {
             .navigationBarTitleDisplayMode(.inline)
             .task {
                 if UserDefaults.standard.bool(forKey: "perfCompare") { await runPerf() }
+            }
+            .alert(editing == "OHA" ? "OHA per month" : "Overseas COLA per month",
+                   isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
+                TextField("Amount", text: $editText).keyboardType(.decimalPad)
+                Button("Save") {
+                    let v = Double(editText.filter { "0123456789.".contains($0) }) ?? 0
+                    if editing == "OHA" { ohaOverride = v } else { colaOverride = v }
+                    editing = nil
+                }
+                Button("Cancel", role: .cancel) { editing = nil }
             }
             .sheet(isPresented: $showOverseas) { OverseasPicker(selection: Binding(get: { overseasLoc }, set: { overseasLoc = $0; colaOverride = nil; ohaOverride = nil })) }
             .sheet(isPresented: $showMoveZIP) { ZIPSheet(zip: $moveZIP, title: "New duty station") }
@@ -271,11 +282,19 @@ struct CompareView: View {
                 Text("Uses \(store.year(p.payYear).shortLabel) pay tables with your ZIP and dependents, so BAH moves to the new grade's rate.")
                     .font(.caption).foregroundStyle(.secondary)
             case .move:
-                Picker("Where", selection: $overseas) {
-                    Text("Stateside").tag(false)
-                    Text("Overseas (OCONUS)").tag(true)
+                HStack(spacing: 6) {
+                    ForEach([false, true], id: \.self) { o in
+                        Button { overseas = o } label: {
+                            Text(o ? "Overseas (OCONUS)" : "Stateside")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity).padding(.vertical, 8)
+                                .foregroundStyle(overseas == o ? Color.white : Color.primary)
+                                .background(overseas == o ? Color.brandLight : Color.secondary.opacity(0.12), in: Capsule())
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(PressableStyle())
+                    }
                 }
-                .pickerStyle(.segmented)
                 if overseas {
                     overseasControls(deps: deps)
                 } else {
@@ -300,6 +319,19 @@ struct CompareView: View {
                 }
             }
         }
+    }
+
+    private func editableAmount(_ key: String, _ value: Double) -> some View {
+        Button {
+            editText = String(format: "%.2f", value)
+            editing = key
+        } label: {
+            HStack(spacing: 4) {
+                Text(value.usd).font(.headline).monospacedDigit()
+                Image(systemName: "pencil").font(.caption).foregroundStyle(Color.brandLight)
+            }
+        }
+        .buttonStyle(PressableStyle())
     }
 
     private func dependentsChip(_ deps: Bool) -> some View {
@@ -337,9 +369,7 @@ struct CompareView: View {
                     }
                 }
                 Spacer()
-                TextField("COLA", value: Binding(get: { cola }, set: { v in if abs(v - cola) > 0.004 { colaOverride = v } }), format: .currency(code: "USD"))
-                    .keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(maxWidth: 120)
-                    .font(.headline)
+                editableAmount("COLA", cola)
             }
             if colaOverride != nil {
                 Button("Use automatic estimate") { colaOverride = nil }.font(.caption.weight(.semibold))
@@ -357,9 +387,7 @@ struct CompareView: View {
                     }
                 }
                 Spacer()
-                TextField("OHA", value: Binding(get: { oha }, set: { v in if abs(v - oha) > 0.004 { ohaOverride = v } }), format: .currency(code: "USD"))
-                    .keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(maxWidth: 120)
-                    .font(.headline)
+                editableAmount("OHA", oha)
             }
             if ohaOverride != nil && ohaEstimate != nil {
                 Button("Use automatic estimate") { ohaOverride = nil }.font(.caption.weight(.semibold))
@@ -431,28 +459,41 @@ struct CompareView: View {
 
     // MARK: Chart
 
-    private struct Bar: Identifiable { let id = UUID(); let part: String; let who: String; let value: Double }
-
-    private func chart(_ x: PayBreakdown, _ y: PayBreakdown, _ ta: String, _ tbIn: String) -> some View {
-        let tb = tbIn == ta ? tbIn + " (B)" : tbIn   // keep legend keys unique
-        let net = store.profile.includeTaxes ? "Take-home" : "Net"
-        let bars: [Bar] = [
-            Bar(part: "Basic", who: ta, value: x.basic), Bar(part: "Basic", who: tb, value: y.basic),
-            Bar(part: "BAH", who: ta, value: x.bah), Bar(part: "BAH", who: tb, value: y.bah),
-            Bar(part: "BAS", who: ta, value: x.bas), Bar(part: "BAS", who: tb, value: y.bas),
-            Bar(part: net, who: ta, value: x.net), Bar(part: net, who: tb, value: y.net),
-        ]
+    private func chart(_ x: PayBreakdown, _ y: PayBreakdown, _ ta: String, _ tb: String) -> some View {
+        let net = store.profile.includeTaxes ? "Take-home" : "Net pay"
+        let rows: [(String, Double, Double)] = [("Basic pay", x.basic, y.basic), ("Housing", x.bah, y.bah),
+                                                ("Food (BAS)", x.bas, y.bas), (net, x.net, y.net)]
+        let top = max(rows.map { max($0.1, $0.2) }.max() ?? 1, 1)
         return Card(title: "Side by side") {
-            Chart(bars) { bar in
-                BarMark(x: .value("Part", bar.part), y: .value("Amount", bar.value))
-                    .foregroundStyle(by: .value("Scenario", bar.who))
-                    .position(by: .value("Scenario", bar.who))
-                    .cornerRadius(5)
+            HStack(spacing: 14) {
+                legendDot(Color.brandLight.opacity(0.4), ta)
+                legendDot(Color.brandLight, tb)
             }
-            .chartForegroundStyleScale([ta: Color.brandLight.opacity(0.4), tb: Color.brandLight])
-            .chartYAxis { AxisMarks { v in AxisGridLine(); AxisValueLabel { if let d = v.as(Double.self) { Text(d.compactUSD) } } } }
-            .chartLegend(position: .top, alignment: .leading)
-            .frame(height: 210)
+            .font(.caption)
+            ForEach(rows.indices, id: \.self) { i in
+                let r = rows[i]
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(r.0).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    bar(r.1, top: top, color: Color.brandLight.opacity(0.4))
+                    bar(r.2, top: top, color: Color.brandLight)
+                }
+            }
         }
+    }
+
+    private func legendDot(_ c: Color, _ t: String) -> some View {
+        HStack(spacing: 5) { Circle().fill(c).frame(width: 8, height: 8); Text(t) }
+    }
+
+    private func bar(_ v: Double, top: Double, color: Color) -> some View {
+        GeometryReader { geo in
+            HStack(spacing: 6) {
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(color)
+                    .frame(width: max(2, (geo.size.width - 70) * v / top))
+                Text(v.usd0).font(.caption2.weight(.semibold)).monospacedDigit()
+            }
+        }
+        .frame(height: 14)
     }
 }

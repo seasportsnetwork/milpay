@@ -129,7 +129,7 @@ jobs:
         run: |
           UDID=$(xcrun simctl list devices booted -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for v in d.values() for x in v][0])")
           : > shots/perf.log
-          for variant in "" "-perfNoChart YES" "-perfNoTable YES" "-perfNoHero YES"; do
+          for variant in "" ""; do
             echo "=== variant: ${variant:-full}" >> shots/perf.log
             (xcrun simctl launch --console-pty --terminate-running-process "$UDID" com.derek.milpay -uiTestTab 1 -perfCompare YES -demoProfile YES $variant > perf.log 2>&1 &)
             sleep 22
