@@ -131,3 +131,43 @@ struct PayShareItem: Transferable {
         }
     }
 }
+
+// MARK: - Approximate OHA ceilings (bundled)
+
+final class OverseasOHA {
+    static let shared = OverseasOHA()
+    private var byCode: [String: (name: String, rates: [String: (rent: Double, util: Double)])] = [:]
+    private var woRent = 0.9, woUtil = 0.75
+
+    private init() {
+        guard let url = Bundle.main.url(forResource: "oha", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        if let wo = obj["woDeps"] as? [String: NSNumber] {
+            woRent = wo["rent"]?.doubleValue ?? 0.9
+            woUtil = wo["util"]?.doubleValue ?? 0.75
+        }
+        for (code, v) in (obj["byCOLACode"] as? [String: [String: Any]]) ?? [:] {
+            guard let name = v["name"] as? String, let r = v["rates"] as? [String: [NSNumber]] else { continue }
+            var rates: [String: (Double, Double)] = [:]
+            for (g, pair) in r where pair.count == 2 { rates[g] = (pair[0].doubleValue, pair[1].doubleValue) }
+            byCode[code] = (name, rates)
+        }
+    }
+
+    private func key(for g: Grade) -> String {
+        switch g {
+        case .o1e: return "O1"
+        case .o2e: return "O2"
+        case .o3e: return "O3"
+        case .o7, .o8, .o9, .o10: return "O6"
+        default: return g.rawValue.replacingOccurrences(of: "-", with: "")
+        }
+    }
+
+    /// Approximate monthly OHA (rent ceiling + utility allowance) for a COLA location code, or nil if not covered.
+    func monthly(code: String, grade: Grade, dependents: Bool) -> (rent: Double, util: Double)? {
+        guard let loc = byCode[code], let r = loc.rates[key(for: grade)] else { return nil }
+        return dependents ? (r.rent, r.util) : ((r.rent * woRent).rounded(), (r.util * woUtil).rounded())
+    }
+}

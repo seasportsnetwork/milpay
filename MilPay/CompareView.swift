@@ -1,4 +1,5 @@
 import SwiftUI
+import QuartzCore
 import Charts
 
 /// Side-by-side "what if" comparisons: another year, a promotion, or a PCS move.
@@ -21,7 +22,7 @@ struct CompareView: View {
     @State private var overseas = false
     @State private var overseasLoc: OverseasCOLA.Location? = nil
     @State private var showOverseas = false
-    @State private var oha: Double = 0
+    @State private var ohaOverride: Double? = nil
     @State private var colaOverride: Double? = nil
 
     private var colaDependents: Int {
@@ -40,6 +41,14 @@ struct CompareView: View {
     }
 
     private var cola: Double { colaOverride ?? colaEstimate }
+
+    private var ohaEstimate: (rent: Double, util: Double)? {
+        guard let loc = overseasLoc else { return nil }
+        let p = store.profile
+        return OverseasOHA.shared.monthly(code: loc.code, grade: p.grade, dependents: moveDependents ?? p.hasDependents)
+    }
+
+    private var oha: Double { ohaOverride ?? ohaEstimate.map { $0.rent + $0.util } ?? 0 }
 
     // MARK: Scenarios
 
@@ -124,9 +133,35 @@ struct CompareView: View {
             }
             .navigationTitle("Compare")
             .navigationBarTitleDisplayMode(.inline)
-            .sheet(isPresented: $showOverseas) { OverseasPicker(selection: Binding(get: { overseasLoc }, set: { overseasLoc = $0; colaOverride = nil })) }
+            .task {
+                if UserDefaults.standard.bool(forKey: "perfCompare") { await runPerf() }
+            }
+            .sheet(isPresented: $showOverseas) { OverseasPicker(selection: Binding(get: { overseasLoc }, set: { overseasLoc = $0; colaOverride = nil; ohaOverride = nil })) }
             .sheet(isPresented: $showMoveZIP) { ZIPSheet(zip: $moveZIP, title: "New duty station") }
         }
+    }
+
+    /// Test-only: drives the screen and prints how long each change keeps the main thread busy.
+    @MainActor private func runPerf() async {
+        try? await Task.sleep(for: .seconds(3))
+        let first = OverseasCOLA.shared.locations.first { $0.code == "DE700" }
+        let steps: [(String, () -> Void)] = [
+            ("mode-years", { mode = .years }), ("mode-promotion", { mode = .promotion }), ("mode-move", { mode = .move }),
+            ("zip-set", { moveZIP = "92136" }), ("zip-clear", { moveZIP = "" }),
+            ("overseas-on", { overseas = true }), ("overseas-pick", { overseasLoc = first }),
+            ("overseas-off", { overseas = false }), ("mode-years-2", { mode = .years }),
+        ]
+        for round in 0..<2 {
+            for (name, act) in steps {
+                let t0 = CACurrentMediaTime()
+                act()
+                await withCheckedContinuation { c in DispatchQueue.main.async { c.resume() } }
+                let ms = Int((CACurrentMediaTime() - t0) * 1000)
+                print("PERF r\(round) \(name) \(ms)ms"); fflush(stdout)
+                try? await Task.sleep(for: .milliseconds(400))
+            }
+        }
+        print("PERF done"); fflush(stdout)
     }
 
     private var modePicker: some View {
@@ -283,7 +318,7 @@ struct CompareView: View {
             }
             .buttonStyle(PressableStyle())
             if overseasLoc != nil {
-                Button { overseasLoc = nil; oha = 0; colaOverride = nil } label: {
+                Button { overseasLoc = nil; ohaOverride = nil; colaOverride = nil } label: {
                     Image(systemName: "xmark.circle.fill").font(.title2).foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
@@ -302,7 +337,7 @@ struct CompareView: View {
                     }
                 }
                 Spacer()
-                TextField("COLA", value: Binding(get: { cola }, set: { colaOverride = $0 }), format: .currency(code: "USD"))
+                TextField("COLA", value: Binding(get: { cola }, set: { v in if abs(v - cola) > 0.004 { colaOverride = v } }), format: .currency(code: "USD"))
                     .keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(maxWidth: 120)
                     .font(.headline)
             }
@@ -313,18 +348,27 @@ struct CompareView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("OHA (rent + utilities) / mo")
-                    Text("Enter from the DTMO OHA calculator").font(.caption2).foregroundStyle(.secondary)
+                    if ohaOverride != nil {
+                        Text("Entered by you").font(.caption2).foregroundStyle(.secondary)
+                    } else if let e = ohaEstimate {
+                        Text("Auto · rent ceiling \(e.rent.usd0) + utilities \(e.util.usd0)").font(.caption2).foregroundStyle(.secondary)
+                    } else if overseasLoc != nil {
+                        Text("No built-in rate here — enter yours").font(.caption2).foregroundStyle(.orange)
+                    }
                 }
                 Spacer()
-                TextField("OHA", value: $oha, format: .currency(code: "USD"))
+                TextField("OHA", value: Binding(get: { oha }, set: { v in if abs(v - oha) > 0.004 { ohaOverride = v } }), format: .currency(code: "USD"))
                     .keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(maxWidth: 120)
                     .font(.headline)
             }
+            if ohaOverride != nil && ohaEstimate != nil {
+                Button("Use automatic estimate") { ohaOverride = nil }.font(.caption.weight(.semibold))
+            }
             Link(destination: URL(string: "https://www.travel.dod.mil/Allowances/Overseas-Housing-Allowance/")!) {
-                Label("Open DTMO OHA calculator", systemImage: "safari")
+                Label("Check on the DTMO OHA calculator", systemImage: "safari")
             }
             .font(.subheadline.weight(.semibold))
-            Text("COLA is estimated from DoD's overseas COLA index for the location and DoD's spendable-income table — check it against your orders or the DTMO COLA calculator. OHA depends on your actual rent (up to a ceiling) plus a utility allowance, so it has to be entered. Both are tax-free.")
+            Text("Estimates. COLA uses DoD's overseas COLA index for the location and the spendable-income table. OHA assumes rent at the ceiling plus the utility allowance, from approximate 2025 ceilings for 28 major installations — OHA moves with exchange rates and you're paid actual rent up to the ceiling. Both are tax-free. Tap a number to override it.")
                 .font(.caption2).foregroundStyle(.secondary)
         }
         Text("Add Hardship Duty Pay, Family Separation Allowance or other location pays on the Calculator's Overview tab if they apply.")

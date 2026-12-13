@@ -125,6 +125,13 @@ jobs:
             sleep 6
             xcrun simctl io "$UDID" screenshot "shots/planner-$m.png"
           done
+      - name: Measure Compare responsiveness
+        run: |
+          UDID=$(xcrun simctl list devices booted -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for v in d.values() for x in v][0])")
+          (xcrun simctl launch --console-pty --terminate-running-process "$UDID" com.derek.milpay -uiTestTab 1 -perfCompare YES -demoProfile YES > perf.log 2>&1 &)
+          sleep 25
+          grep PERF perf.log | while read -r l; do echo "::notice title=perf::$l"; done
+          cp perf.log shots/perf.log || true
       - name: Publish screenshots branch
         run: |
           cd shots
